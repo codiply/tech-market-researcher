@@ -292,8 +292,9 @@ function push(d) {
   if (H.length > M) H = H.slice(H.length - M);
 }
 function series(get) { return H.map(get); }
-function chart(label, values, unit) {
+function chart(label, values, unit, color) {
   var w = 560, h = 48;
+  color = color || '#5b9bd5';
   var v = values.filter(function(x) { return x !== null; });
   if (!v.length || values.length < 2) return '';
   var min = Math.min.apply(null, v), max = Math.max.apply(null, v);
@@ -306,8 +307,8 @@ function chart(label, values, unit) {
   var area = '0,' + h + ' ' + line + ' ' + pts[pts.length - 1][0].toFixed(1) + ',' + h;
   return '<div class="chrow"><span class="cl">' + label + '</span>' +
     '<svg width="' + w + '" height="' + h + '">' +
-    '<polygon points="' + area + '" fill="#1d3d6b"/>' +
-    '<polyline points="' + line + '" fill="none" stroke="#5b9bd5" stroke-width="1.5"/></svg>' +
+    '<polygon points="' + area + '" fill="' + color + '33"/>' +
+    '<polyline points="' + line + '" fill="none" stroke="' + color + '" stroke-width="1.5"/></svg>' +
     '<span class="cv">' + v[v.length - 1] + unit + '</span></div>';
 }
 function bar(p) { return '<div class="bar"><div style="width:' + p + '%"></div></div>' + p + '%'; }
@@ -330,12 +331,12 @@ function render(d) {
     '<div class="row">Load ' + d.load.join(' ') + '</div>';
   var charts = '';
   charts += chart('CPU', series(function(s) { return s.c; }), '%');
-  charts += chart('RAM', series(function(s) { return s.m; }), ' GB');
+  charts += chart('RAM', series(function(s) { return s.m; }), ' GB', '#6bcb77');
   if (d.gpus) d.gpus.forEach(function(g, i) {
-    charts += chart('GPU ' + i + ' utilization', series(function(s) { return s.g ? s.g[i].util : null; }), '%');
-    charts += chart('GPU ' + i + ' VRAM', series(function(s) { return s.g ? s.g[i].mem_used : null; }), ' MiB');
-    charts += chart('GPU ' + i + ' temperature', series(function(s) { return s.g ? s.g[i].temp : null; }), ' °C');
-    charts += chart('GPU ' + i + ' power', series(function(s) { return s.g ? s.g[i].power : null; }), ' W');
+    charts += chart('GPU ' + i + ' utilization', series(function(s) { return s.g ? s.g[i].util : null; }), '%', '#e05b5b');
+    charts += chart('GPU ' + i + ' VRAM', series(function(s) { return s.g ? s.g[i].mem_used : null; }), ' MiB', '#6bcb77');
+    charts += chart('GPU ' + i + ' temperature', series(function(s) { return s.g ? s.g[i].temp : null; }), ' °C', '#e0a35a');
+    charts += chart('GPU ' + i + ' power', series(function(s) { return s.g ? s.g[i].power : null; }), ' W', '#c77dff');
   });
   document.getElementById('charts').innerHTML = charts || '<div class="warn">collecting samples&hellip;</div>';
 }
