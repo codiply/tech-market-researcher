@@ -13,7 +13,7 @@ Metadata:
           default: '2. Launch Configuration'
         Parameters:
           - InstanceType
-          - LatestAmiId
+          - AmiIdParameterName
           - VolumeSizeGb
           - VolumeThroughputMbs
           - IsSpotInstance
@@ -47,7 +47,9 @@ Parameters:
     Description: >
       Prefix for the name tag applied to the EC2 instance and its resources
       (volume, network interface, spot request). The full name is
-      <prefix>-<version>-<model> (e.g. inference-v1-Qwen3-4B).
+      <prefix>-<version>-<model>-<spot|ondemand> (e.g.
+      inference-v1-Qwen3-4B-ondemand), where the suffix reflects the
+      IsSpotInstance choice.
 
   InstanceType:
     Type: String
@@ -84,7 +86,7 @@ Parameters:
   # templates"). Must stay amd64: g6e/g6 use AMD EPYC (x86_64) CPUs.
   # Format:
   #   ubuntu/$PRODUCT/$RELEASE/stable/current/$ARCH/$VIRT_TYPE/$VOL_TYPE/ami-id
-  LatestAmiId:
+  AmiIdParameterName:
     Type: 'AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>'
     Default: '/aws/service/canonical/ubuntu/server/26.04/stable/current/amd64/hvm/ebs-gp3/ami-id'
 
@@ -226,9 +228,11 @@ Resources:
     # an EC2 instance references them, so appending Version to the name forces
     # a new template to be created on stack update instead of a failing update.
     Properties:
-      LaunchTemplateName: !Sub ${Ec2InstanceNamePrefix}-${Version}-${Model}
+      LaunchTemplateName: !Sub
+        - ${Ec2InstanceNamePrefix}-${Version}-${Model}${InstanceKindSuffix}
+        - InstanceKindSuffix: !If [UseSpotInstance, "-spot", "-ondemand"]
       LaunchTemplateData:
-        ImageId: !Ref LatestAmiId
+        ImageId: !Ref AmiIdParameterName
         InstanceType: !Ref InstanceType
         KeyName: !Ref KeyPairName
         IamInstanceProfile:
@@ -291,21 +295,30 @@ Resources:
           - ResourceType: instance
             Tags:
               - Key: Name
-                Value: !Sub ${Ec2InstanceNamePrefix}-${Version}-${Model}
+                Value: !Sub
+                  - ${Ec2InstanceNamePrefix}-${Version}-${Model}${InstanceKindSuffix}
+                  - InstanceKindSuffix: !If [UseSpotInstance, "-spot", "-ondemand"]
           - ResourceType: volume
             Tags:
               - Key: Name
-                Value: !Sub ${Ec2InstanceNamePrefix}-${Version}-${Model}
+                Value: !Sub
+                  - ${Ec2InstanceNamePrefix}-${Version}-${Model}${InstanceKindSuffix}
+                  - InstanceKindSuffix: !If [UseSpotInstance, "-spot", "-ondemand"]
           - ResourceType: network-interface
             Tags:
               - Key: Name
-                Value: !Sub ${Ec2InstanceNamePrefix}-${Version}-${Model}
+                Value: !Sub
+                  - ${Ec2InstanceNamePrefix}-${Version}-${Model}${InstanceKindSuffix}
+                  - InstanceKindSuffix: !If [UseSpotInstance, "-spot", "-ondemand"]
           - !If
               - UseSpotInstance
               - ResourceType: spot-instances-request
                 Tags:
                   - Key: Name
-                    Value: !Sub ${Ec2InstanceNamePrefix}-${Version}-${Model}
+                    # Always -spot here: this block only exists when
+                    # UseSpotInstance is true (an !If on the same condition
+                    # would have an unreachable -ondemand branch).
+                    Value: !Sub ${Ec2InstanceNamePrefix}-${Version}-${Model}-spot
               - !Ref "AWS::NoValue"
         BlockDeviceMappings:
           - DeviceName: /dev/sda1
