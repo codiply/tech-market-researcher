@@ -64,11 +64,39 @@ minikube_is_running() {
   minikube status 2>/dev/null | grep -q "host: Running"
 }
 
+# Images the Kubernetes backend may run, pre-pulled into minikube so the first
+# pod creation doesn't have to pull over a slow connection.
+# Keep in sync with the image in config/agent/mixins/k8s-sandbox.yaml.
+MINIKUBE_IMAGES_TO_CACHE=(python:3.12-slim)
+
+# minikube lists images by fully-qualified name (docker.io/library/...); normalize
+# a config-style name to the same form for the comparison.
+normalize_image_name() {
+  local image="$1"
+  [[ "$image" == */* ]] || image="docker.io/library/$image"
+  [[ "$image" == *:* ]] || image+=":latest"
+  printf '%s' "$image"
+}
+
+cache_minikube_images() {
+  local image
+  for image in "${MINIKUBE_IMAGES_TO_CACHE[@]}"; do
+    if minikube image ls 2>/dev/null | grep -qxF "$(normalize_image_name "$image")"; then
+      echo "Image already in minikube: $image"
+    else
+      echo "Pulling image into minikube: $image"
+      minikube image pull "$image"
+    fi
+  done
+}
+
 ensure_minikube() {
   command -v minikube >/dev/null || return 0
-  minikube_is_running && return 0
-  echo "Starting minikube..."
-  minikube start
+  if ! minikube_is_running; then
+    echo "Starting minikube..."
+    minikube start
+  fi
+  cache_minikube_images
 }
 
 stop_minikube() {
