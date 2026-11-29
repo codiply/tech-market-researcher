@@ -1,6 +1,6 @@
 # Tech Market Researcher
 
-> **Built with the [Pi](https://pi.dev/) agent harness** and the [Jundot/Qwen3.8-27B-oQ4e-mtp](https://huggingface.co/Jundot/Qwen3.8-27B-oQ4e-mtp) model (Qwen 3.8, 27B parameters), running locally on an M5 Pro MacBook via [OMLX](https://omlx.ai/). Development was heavily human-steered, with direction given commit by commit.
+> **Built with the [Pi](https://pi.dev/) agent harness** and the Qwen3.8-27B model (Qwen 3.8, 27B parameters), used in two configurations: [Jundot/Qwen3.8-27B-oQ4e-mtp](https://huggingface.co/Jundot/Qwen3.8-27B-oQ4e-mtp) running locally on an M5 Pro MacBook via [OMLX](https://omlx.ai/), and [Qwen/Qwen3.8-27B-FP8](https://huggingface.co/Qwen/Qwen3.8-27B-FP8) served with [vLLM](https://docs.vllm.ai/) on an EC2 instance. Development was heavily human-steered, with direction given commit by commit.
 
 ## Design
 
