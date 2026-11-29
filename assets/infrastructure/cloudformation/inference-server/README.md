@@ -63,10 +63,11 @@ with two pages, both reachable from the tailnet without SSH:
 
 - **Dashboard** (`/dashboard`, where the bare root URL redirects): the main
   page. Shows a one-line server status (the last entry of the high-level
-  setup log), live CPU utilization, RAM, load average and per-GPU stats
-  (utilization, VRAM, temperature, power, clock), plus sparkline history
-  (CPU, GPU utilization, VRAM and power for up to 15 minutes), refreshing
-  every 2 seconds. The sparkline history resets when the page is closed.
+  setup log), live CPU utilization, RAM, disk storage, 1/5/15-minute
+  load average and per-GPU stats (utilization, VRAM, temperature, power, clock), plus
+  sparkline history (CPU, RAM, disk, GPU utilization, VRAM, temperature
+  and power for up to 15 minutes, each series in its own colour),
+  refreshing every 2 seconds. The sparkline history resets when the page is closed.
   The GPU section shows a "driver not available" notice until the NVIDIA
   driver is installed, then starts reporting automatically.
 - **Logs** (`/logs`): shows all of the logs below in a tabbed, auto-refreshing

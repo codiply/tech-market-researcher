@@ -41,6 +41,7 @@ cat > /usr/local/bin/inference-dashboard.py <<'EOF'
 import html
 import http.server
 import json
+import shutil
 import subprocess
 from urllib.parse import parse_qs, urlparse
 
@@ -203,6 +204,11 @@ def mem_gb():
     total, avail = info.get("MemTotal", 0), info.get("MemAvailable", 0)
     return (total - avail) / 1048576.0, total / 1048576.0
 
+def disk_gb():
+    """(used, total) of the root filesystem in GB."""
+    u = shutil.disk_usage("/")
+    return u.used / 2**30, u.total / 2**30
+
 def load_avg():
     with open("/proc/loadavg") as f:
         return f.read().split()[:3]
@@ -249,9 +255,11 @@ def shutdown_behavior():
 
 def dashboard_data():
     mem_used, mem_total = mem_gb()
+    disk_used, disk_total = disk_gb()
     return {"status": setup_status(),
             "cpu_pct": cpu_util_pct(), "gpus": gpu_stats(),
             "mem": {"used": round(mem_used, 1), "total": round(mem_total, 1)},
+            "disk": {"used": round(disk_used, 1), "total": round(disk_total, 1)},
             "load": load_avg()}
 
 DASHBOARD_HTML = """<!DOCTYPE html>
@@ -281,23 +289,23 @@ h3{margin:0 0 .5em;color:#9ecbff}
 <nav><a href="/logs">Logs</a><button id="shutdown">Shutdown</button></nav>
 <section><h3>Status</h3><div id="status">&hellip;</div></section>
 <section id="gpu"><h3>GPU</h3><div class="warn">loading&hellip;</div></section>
-<section id="sys"><h3>CPU / Memory</h3></section>
+<section id="sys"><h3>CPU / Memory / Disk</h3></section>
 <section><h3>History (up to 15 minutes)</h3><div id="charts"></div></section>
 <script>
 // History is in memory only: each page load starts from an empty
-// window (sample shape {t, c: cpu_pct, m: ram GB, g: gpus}, max 15 min at 2 s).
+// window (sample shape {t, c: cpu_pct, m: ram GB, k: disk GB, g: gpus}, max 15 min at 2 s).
 var M = 450, H = [];
 function push(d) {
-  H.push({t: Date.now(), c: d.cpu_pct, m: d.mem.used, g: d.gpus});
+  H.push({t: Date.now(), c: d.cpu_pct, m: d.mem.used, k: d.disk.used, g: d.gpus});
   if (H.length > M) H = H.slice(H.length - M);
 }
 function series(get) { return H.map(get); }
-function chart(label, values, unit, color) {
-  var w = 560, h = 48;
+function chart(label, values, unit, color, maxv) {
+  var w = 560, h = 72;
   color = color || '#5b9bd5';
   var v = values.filter(function(x) { return x !== null; });
   if (!v.length || values.length < 2) return '';
-  var min = Math.min.apply(null, v), max = Math.max.apply(null, v);
+  var min = 0, max = Math.max(maxv !== undefined ? maxv : -1, Math.max.apply(null, v));
   if (max - min < 1e-6) max = min + 1;
   var pts = [];
   values.forEach(function(x, i) {
@@ -325,18 +333,20 @@ function render(d) {
     }).join('');
   }
   var c = document.getElementById('sys');
-  c.innerHTML = '<h3>CPU / Memory</h3>' +
+  c.innerHTML = '<h3>CPU / Memory / Disk</h3>' +
     '<div class="row">CPU ' + bar(d.cpu_pct === null ? 0 : d.cpu_pct) + (d.cpu_pct === null ? ' (waiting for first sample)' : '') + '</div>' +
     '<div class="row">RAM ' + d.mem.used + ' / ' + d.mem.total + ' GB</div>' +
-    '<div class="row">Load ' + d.load.join(' ') + '</div>';
+    '<div class="row">Disk ' + d.disk.used + ' / ' + d.disk.total + ' GB ' + bar(Math.round(d.disk.used / d.disk.total * 100)) + '</div>' +
+    '<div class="row">Load (1/5/15 min) ' + d.load.join(' ') + '</div>';
   var charts = '';
-  charts += chart('CPU', series(function(s) { return s.c; }), '%');
-  charts += chart('RAM', series(function(s) { return s.m; }), ' GB', '#6bcb77');
+  charts += chart('CPU', series(function(s) { return s.c; }), '%', '#5b9bd5', 100);
+  charts += chart('RAM', series(function(s) { return s.m; }), ' GB', '#6bcb77', d.mem.total);
+  charts += chart('Disk', series(function(s) { return s.k; }), ' GB', '#e0e0e0', d.disk.total);
   if (d.gpus) d.gpus.forEach(function(g, i) {
-    charts += chart('GPU ' + i + ' utilization', series(function(s) { return s.g ? s.g[i].util : null; }), '%', '#e05b5b');
-    charts += chart('GPU ' + i + ' VRAM', series(function(s) { return s.g ? s.g[i].mem_used : null; }), ' MiB', '#6bcb77');
+    charts += chart('GPU ' + i + ' utilization', series(function(s) { return s.g ? s.g[i].util : null; }), '%', '#e05b5b', 100);
+    charts += chart('GPU ' + i + ' VRAM', series(function(s) { return s.g ? s.g[i].mem_used : null; }), ' MiB', '#c77dff', g.mem_total);
     charts += chart('GPU ' + i + ' temperature', series(function(s) { return s.g ? s.g[i].temp : null; }), ' °C', '#e0a35a');
-    charts += chart('GPU ' + i + ' power', series(function(s) { return s.g ? s.g[i].power : null; }), ' W', '#c77dff');
+    charts += chart('GPU ' + i + ' power', series(function(s) { return s.g ? s.g[i].power : null; }), ' W', '#ff8c00');
   });
   document.getElementById('charts').innerHTML = charts || '<div class="warn">collecting samples&hellip;</div>';
 }
