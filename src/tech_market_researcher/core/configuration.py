@@ -250,11 +250,12 @@ class AgentBackendKind(str, Enum):
     SANDBOX = "sandbox"
 
 
-# Sections that must not be defined for each backend kind. Every kind in AgentBackendKind must
-# have an entry, so a new kind fails loudly until it is mapped here.
-_AGENT_BACKEND_INACTIVE_SECTIONS: dict[AgentBackendKind, tuple[str, ...]] = {
-    AgentBackendKind.FILESYSTEM: ("sandbox",),
-    AgentBackendKind.SANDBOX: ("filesystem",),
+# The section holding each backend kind's settings. Every kind in AgentBackendKind must
+# have an entry, so a new kind fails loudly until it is mapped here. Sections for kinds
+# that are not selected may still be defined; they are ignored.
+_AGENT_BACKEND_SECTIONS: dict[AgentBackendKind, str] = {
+    AgentBackendKind.FILESYSTEM: "filesystem",
+    AgentBackendKind.SANDBOX: "sandbox",
 }
 
 
@@ -267,23 +268,23 @@ class AgentBackendConfig(BasePydanticModel):
 
     @model_validator(mode="before")
     @classmethod
-    def _check_inactive_sections(cls, data: object) -> object:
-        if not isinstance(data, dict):
-            return data
-        kind = data.get("kind", AgentBackendKind.FILESYSTEM)
+    def _check_selected_section(cls, data: object) -> object:
+        if not isinstance(data, dict) or "kind" not in data:
+            return data  # No explicit kind; the default backend applies, with no section required.
+        kind = data["kind"]
         if isinstance(kind, str) and not isinstance(kind, AgentBackendKind):
             try:
-                kind = AgentBackendKind(kind)  # Coerce so valid string values still go through the checks below.
+                kind = AgentBackendKind(kind)  # Coerce so valid string values still go through the check below.
             except ValueError:
-                return data  # Invalid value; the kind field's enum validation below reports it.
+                return data  # Invalid value; the kind field's enum validation reports it below.
         if not isinstance(kind, AgentBackendKind):
-            return data  # Not an enum value; the kind field's enum validation below reports it.
-        if kind not in _AGENT_BACKEND_INACTIVE_SECTIONS:
-            msg = f"no inactive sections defined for backend kind {kind}"
+            return data  # Not an enum value; the kind field's enum validation reports it below.
+        if kind not in _AGENT_BACKEND_SECTIONS:
+            msg = f"no section defined for backend kind {kind}"
             raise NotImplementedError(msg)
-        for section in _AGENT_BACKEND_INACTIVE_SECTIONS[kind]:
-            if section in data:
-                raise ValueError(f"the {section} section must not be defined when kind is {kind}.")
+        section = _AGENT_BACKEND_SECTIONS[kind]
+        if section not in data:
+            raise ValueError(f"the {section} section must be defined when kind is {kind}.")
         return data
 
 

@@ -20,7 +20,19 @@ supervisor:
     provider: mlflow_gateway
     name: omlx.Qwen3.8-27B-oQ4e-mtp
   backend:
-    kind: filesystem
+    kind: sandbox
+    sandbox:
+      namespace: default
+      # Keep in sync with the images cached in stack.sh (MINIKUBE_IMAGES_TO_CACHE): if this
+      # changes, they must be changed there too.
+      image: python:3.12-slim
+      workdir: /tmp
+      cpu_request: 100m
+      cpu_limit: 1000m
+      memory_request: 256Mi
+      memory_limit: 512Mi
+      startup_timeout_seconds: 120
+      default_exec_timeout_seconds: 1800
     filesystem:
       root_dir: .storage/agent/backend
   checkpointer:

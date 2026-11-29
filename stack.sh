@@ -66,7 +66,8 @@ minikube_is_running() {
 
 # Images the Kubernetes backend may run, pre-pulled into minikube so the first
 # pod creation doesn't have to pull over a slow connection.
-# Keep in sync with the image in config/agent/mixins/k8s-sandbox.yaml.
+# Keep in sync with the images defined in config/agent/_common.yaml and in the agent
+# config mixins: if one of them changes, or a new one appears, update the list here too.
 MINIKUBE_IMAGES_TO_CACHE=(python:3.12-slim)
 
 # minikube lists images by fully-qualified name (docker.io/library/...); normalize
