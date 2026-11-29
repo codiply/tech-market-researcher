@@ -9,6 +9,7 @@ from langchain.agents.middleware.todo import write_todos
 from langchain.agents.middleware.types import AgentMiddleware
 from langchain_core.tools import BaseTool
 from langchain_quickjs import CodeInterpreterMiddleware
+from pydantic import model_validator
 
 from tech_market_researcher.capabilities.clock import current_datetime
 from tech_market_researcher.capabilities.indexing import (
@@ -22,6 +23,7 @@ from tech_market_researcher.capabilities.indexing import (
 from tech_market_researcher.capabilities.runtime_context import runtime_context_debugger
 from tech_market_researcher.capabilities.search import get_search_tool
 from tech_market_researcher.capabilities.webpage import fetch_page
+from tech_market_researcher.core.collection_utils import find_duplicates
 from tech_market_researcher.core.common import BasePydanticModel
 from tech_market_researcher.core.configuration import (
     ApplicationConfig,
@@ -30,6 +32,7 @@ from tech_market_researcher.core.configuration import (
     ToolCapabilityConfig,
     WebpageIndexerConfig,
 )
+from tech_market_researcher.core.errors import ConfigurationError
 from tech_market_researcher.core.webpage import domain_from_url, fetch_as_markdown
 from tech_market_researcher.integrations.chroma.collection import EmbeddingModelMismatchBehavior
 from tech_market_researcher.integrations.chroma.common import get_client
@@ -59,6 +62,17 @@ class CapabilityToolset(BasePydanticModel):
 
     tools: list[CapabilityTools]
 
+    @model_validator(mode="after")
+    def _validate_unique_tool_names(self) -> "CapabilityToolset":
+        """Reject the toolset if any tool name appears more than once across the capabilities.
+
+        Duplicate names would collide on the agent's tools list, so fail at build time instead.
+        """
+        names = [tool.name for capability in self.tools for tool in capability.tools]
+        if duplicates := find_duplicates(names):
+            raise ConfigurationError(f"the capability toolset contains duplicate tool names: {sorted(duplicates)}")
+        return self
+
     def flattened_tools(self) -> list[BaseTool]:
         """Flatten the per-capability tool lists into the agent's tools list."""
         return [tool for capability in self.tools for tool in capability.tools]
@@ -72,6 +86,8 @@ class CapabilityToolset(BasePydanticModel):
         ]
         if todo_list.include_in_interpreter:
             names.append(write_todos.name)
+        if duplicates := find_duplicates(names):
+            raise ConfigurationError(f"the interpreter's tool list contains duplicate names: {duplicates}")
         return names
 
 
