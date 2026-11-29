@@ -241,7 +241,8 @@ The second reason is handled by isolating each conversation:
 - Evaluation records run as separate conversations (each record gets its own session id by default), so each record reads from and writes to its own collections.
 - One conversation does not influence the results of another — an evaluation record cannot retrieve pages that a different record indexed.
 
-- As an extra measure, every collection the agent creates during an evaluation run is tagged with `created_during_evals: "true"`, and when the run finishes (even if it fails), the evals code deletes every collection in the Chroma database it used that carries that tag.
+- As an extra measure, every collection the agent creates during an evaluation run is tagged with `created_during_evals`, whose value names the evaluation platform, and when the run finishes (even if it fails), the evals code deletes every collection in the Chroma database it used that carries its platform's tag.
+- Tagging per platform, rather than with a single shared value, lets the two platforms run evaluations concurrently without one run's cleanup deleting the other's in-flight collections.
 - This makes the deletion safe even if someone points the evals at the production Chroma database by mistake: only the collections created during the evals run are deleted, and everything else is left untouched.
 
 ## Embeddings model migration

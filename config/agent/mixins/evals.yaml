@@ -4,8 +4,8 @@ indexing:
   # Scope every collection to the conversation's thread id, so one conversation
   # cannot influence the results of another.
   do_suffix_collection_name_with_thread_id: true
-  # Tag every collection the agent creates, so the evals cleanup can delete exactly those.
+  # Generic collection metadata, recorded on every collection the agent creates.
   additional_collection_metadata:
-    created_during_evals: "true"
+    created_by: evals
 logging:
   directory: .storage/evals/agent/logs
