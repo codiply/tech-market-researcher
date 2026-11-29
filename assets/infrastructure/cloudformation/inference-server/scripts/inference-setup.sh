@@ -581,11 +581,14 @@ set -euo pipefail
 
 source /home/ubuntu/serve.env
 
+# On the L40S (48 GB) the FP8 weights plus CUDA graphs and MTP leave only
+# ~7 GiB for the fp8 KV cache, so the model's full 262144 context does not
+# fit; 195200 is the largest length vLLM's KV planner will start with.
 exec vllm serve Qwen/Qwen3.8-27B-FP8 \
 --port "$SERVING_PORT" \
---max-model-len 262144 \
+--max-model-len 195200 \
 --max-num-seqs 128 \
---gpu-memory-utilization 0.92 \
+--gpu-memory-utilization 0.95 \
 --kv-cache-dtype fp8 \
 --reasoning-parser qwen3 \
 --enable-auto-tool-choice \
