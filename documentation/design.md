@@ -84,12 +84,27 @@ flowchart LR
     chroma_admin -->|manages| chroma_evals
 ```
 
-- **Agent** — an agent built on [LangChain](https://www.langchain.com) [deepagents](https://github.com/langchain-ai/deepagents) framework (currently just the main/supervisor agent), run interactively from the CLI or from a web UI (a [Gradio](https://gradio.app) app or a [Textual](https://github.com/Textualize/textual) app; see Developer Setup). LLM requests go through the [MLflow](https://mlflow.org) AI Gateway; every run is traced back to MLflow and Phoenix. The conversation state is checkpointed by the LangGraph checkpointer, selected in the agent config: in-memory (per process) or Postgres, stored in a dedicated schema of the agent database so the conversation persists across UI restarts. The backend for the agent's filesystem tools is selected in the agent config: the default is a dedicated on-disk directory in virtual mode, so the agent's file operations are confined to its own storage area (with a cap on the size of individual files it can read). The other option is the sandbox backend, which runs file operations — and shell commands, via the `execute` tool — inside an ephemeral pod in the minikube cluster, created at agent startup through the active kubeconfig and deleted at shutdown; it requires no cluster-side installation.
-- **Evaluations** — the evaluation code runs the agent over an evaluation dataset and scores each record with an LLM judge that also goes through the AI Gateway. Two platforms are supported: **MLflow** (datasets and results live in MLflow) and **Phoenix** (datasets and results are stored as a Phoenix experiment in Phoenix). When the agent is run from the evaluations, its web page index points at the dedicated `chroma_evals` Chroma instance instead of the main one, so evaluation runs do not pollute the agent's own index (see Evals vector store isolation).
-- **MLflow AI Gateway** — proxies OpenAI-compatible requests to either the local [OMLX](https://omlx.ai/) server on the MacBook (default) or [AWS Bedrock](https://aws.amazon.com/bedrock/), and records the agent's traces. It also monitors token usage and cost in real time, and supports budgets that cap spending, so a runaway agent run can't keep consuming tokens and money indefinitely.
-- **Search** — the agent's search tool uses either the local [SearXNG](https://docs.searxng.org/) metasearch backend (which fans out to many public search engines) or the [Tavily](https://tavily.com) API, one or the other. It returns result titles, URLs and snippets only; a separate `fetch_page` tool fetches the content of individual pages (as markdown) when the agent needs it.
+- **Agent** — an agent built on [LangChain](https://www.langchain.com) [deepagents](https://github.com/langchain-ai/deepagents) framework (currently just the main/supervisor agent), run interactively from the CLI or from a web UI (a [Gradio](https://gradio.app) app or a [Textual](https://github.com/Textualize/textual) app; see Developer Setup).
+  - LLM requests go through the [MLflow](https://mlflow.org) AI Gateway; every run is traced back to MLflow and Phoenix.
+  - The conversation state is checkpointed by the LangGraph checkpointer, selected in the agent config: in-memory (per process) or Postgres, stored in a dedicated schema of the agent database so the conversation persists across UI restarts.
+  - The backend for the agent's filesystem tools is selected in the agent config:
+    - On-disk (default) — a dedicated directory in virtual mode, so the agent's file operations are confined to its own storage area (with a cap on the size of individual files it can read).
+    - Sandbox — file operations, and shell commands via the `execute` tool, run inside an ephemeral pod in the minikube cluster, created at agent startup through the active kubeconfig and deleted at shutdown; it requires no cluster-side installation.
+- **Evaluations** — the evaluation code runs the agent over an evaluation dataset and scores each record with an LLM judge that also goes through the AI Gateway.
+  - Two platforms are supported: **MLflow** (datasets and results live in MLflow) and **Phoenix** (datasets and results are stored as a Phoenix experiment in Phoenix).
+  - When the agent is run from the evaluations, its web page index points at the dedicated `chroma_evals` Chroma instance instead of the main one, so evaluation runs do not pollute the agent's own index (see Evals vector store isolation).
+- **MLflow AI Gateway** — proxies OpenAI-compatible requests to either the local [OMLX](https://omlx.ai/) server on the MacBook (default) or [AWS Bedrock](https://aws.amazon.com/bedrock/), and records the agent's traces.
+  - It also monitors token usage and cost in real time, and supports budgets that cap spending, so a runaway agent run can't keep consuming tokens and money indefinitely.
+- **Search** — the agent's search tool uses either the local [SearXNG](https://docs.searxng.org/) metasearch backend (which fans out to many public search engines) or the [Tavily](https://tavily.com) API, one or the other.
+  - It returns result titles, URLs and snippets only; a separate `fetch_page` tool fetches the content of individual pages (as markdown) when the agent needs it.
 - **Web page index** — the agent indexes web pages in the Chroma vector store and queries them with similarity search; documents are embedded by the OMLX embeddings endpoint, called directly by the agent (the AI Gateway does not proxy embeddings).
-- **Supporting containers** — three separate [Postgres](https://www.postgresql.org) instances (MLflow's backend store, Phoenix's backend store, and the agent's database), two [Chroma](https://www.trychroma.com/) instances (the agent's vector store and a second one for the evals), [Chroma Admin](https://github.com/flanker/chromadb-admin) (their web UI), [Arize Phoenix](https://arize.com) (LLM/agent observability), [MinIO](https://min.io) (artifact storage), and [pgAdmin](https://www.pgadmin.org) (database UI for all three Postgres instances).
+- **Supporting containers** — the supporting Docker services:
+  - Three separate [Postgres](https://www.postgresql.org) instances: MLflow's backend store, Phoenix's backend store, and the agent's database.
+  - Two [Chroma](https://www.trychroma.com/) instances: the agent's vector store and a second one for the evals.
+  - [Chroma Admin](https://github.com/flanker/chromadb-admin) — the web UI for the Chroma instances.
+  - [Arize Phoenix](https://arize.com) — LLM/agent observability.
+  - [MinIO](https://min.io) — artifact storage.
+  - [pgAdmin](https://www.pgadmin.org) — database UI for all three Postgres instances.
 
 ## Bootstrapping
 
@@ -150,9 +165,13 @@ Evaluation flow, step by step:
 
 ### Scorer applicability (MLflow)
 
-A built-in scorer is not always meaningful for every record (e.g. a correctness scorer with no expected answer, or a retrieval scorer for a run that never retrieved). For each scorer we therefore define an **applicability criterion** that is evaluated per record *after* the agent has produced its output, so it can inspect the record's inputs, the agent's response, and the trace. Most criteria are static checks (an expectation field present, a RETRIEVER span in the trace, or always applicable); for a few scorers an **LLM judge** decides applicability from the record's input and response, because the scorer's built-in semantics only hold for a subset of the records.
+- A built-in scorer is not always meaningful for every record (e.g. a correctness scorer with no expected answer, or a retrieval scorer for a run that never retrieved).
+- For each scorer we therefore define an **applicability criterion**, evaluated per record *after* the agent has produced its output, so it can inspect the record's inputs, the agent's response, and the trace.
+- Most criteria are static checks (an expectation field present, a RETRIEVER span in the trace, or always applicable).
+- For a few scorers an **LLM judge** decides applicability from the record's input and response, because the scorer's built-in semantics only hold for a subset of the records.
 
-When a scorer is not applicable to a record, we return a hard-coded answer that is neither `yes` nor `no` (`not_applicable`). MLflow logs it per record but excludes non-`yes`/`no` values from the aggregated run metrics, so the recorded mean covers applicable records only instead of being diluted by records the scorer cannot judge.
+- When a scorer is not applicable to a record, we return a hard-coded answer that is neither `yes` nor `no` (`not_applicable`).
+- MLflow logs it per record but excludes non-`yes`/`no` values from the aggregated run metrics, so the recorded mean covers applicable records only instead of being diluted by records the scorer cannot judge.
 
 Applicability criterion per scorer (MLflow built-in names):
 
@@ -176,11 +195,18 @@ Applicability criterion per scorer (MLflow built-in names):
 
 ### Evaluator applicability (Phoenix)
 
-The same problem exists on the Phoenix platform: an evaluator is not always meaningful for every record. Phoenix differs from MLflow in that every logged evaluation counts toward the experiment mean and there is no `not_applicable` value to exclude from aggregation. The mechanism is therefore the inverse: a record the evaluator cannot judge must log **no evaluation at all**, so the mean covers applicable records only.
+- The same problem exists on the Phoenix platform: an evaluator is not always meaningful for every record.
+- Phoenix differs from MLflow in that every logged evaluation counts toward the experiment mean and there is no `not_applicable` value to exclude from aggregation.
+- The mechanism is therefore the inverse: a record the evaluator cannot judge must log **no evaluation at all**, so the mean covers applicable records only.
 
-Each evaluator is therefore built with an **applicability criterion** (in `src/evaluations/phoenix/evaluators.py`), evaluated per record against the example fields the evaluators read; the criterion is met when the corresponding field is present and non-empty. Phoenix criteria are static field checks (the example fields are known ahead of the run); unlike MLflow, no judge decides applicability.
+- Each evaluator is therefore built with an **applicability criterion** (in `src/evaluations/phoenix/evaluators.py`), evaluated per record against the example fields the evaluators read; the criterion is met when the corresponding field is present and non-empty.
+- Phoenix criteria are static field checks (the example fields are known ahead of the run); unlike MLflow, no judge decides applicability.
 
-Field convention: expectations (`expected_response`, `expected_facts`, `expected_tool_calls`) live in the example's `output` field — the example's reference answer, which Phoenix passes to evaluators as `expected` — while supplementary annotations (`guidelines`, `tags`, `source_documents`) live in the example's free-form `metadata` field. The criteria below refer to those fields.
+Field convention:
+
+- Expectations (`expected_response`, `expected_facts`, `expected_tool_calls`) live in the example's `output` field — the example's reference answer, which Phoenix passes to evaluators as `expected`.
+- Supplementary annotations (`guidelines`, `tags`, `source_documents`) live in the example's free-form `metadata` field.
+- The criteria below refer to those fields.
 
 Applicability criterion per evaluator:
 
@@ -202,13 +228,21 @@ Applicability criterion per evaluator:
 
 ### Evals vector store isolation
 
-The evals and the agent must never write to the same vector store, for two independent reasons. First, the evaluations must not pollute the index the agent itself relies on in regular ("production") runs: evaluation runs index a lot of page content that would otherwise leak into the agent's normal retrieval. Second, the evaluations must not depend on — or be influenced by — data that pre-exists in the agent's index, so the evaluation results reflect only what the agent does during the evaluation run.
+The evals and the agent must never write to the same vector store, for two independent reasons:
+
+- The evaluations must not pollute the index the agent itself relies on in regular ("production") runs: evaluation runs index a lot of page content that would otherwise leak into the agent's normal retrieval.
+- The evaluations must not depend on — or be influenced by — data that pre-exists in the agent's index, so the evaluation results reflect only what the agent does during the evaluation run.
 
 The first reason is handled by pointing the evals at a different database: when the agent is run from the evaluations, its web page index is pointed at the dedicated `chroma_evals` Chroma instance instead of the main `chroma` one.
 
-The second reason is handled by isolating each conversation: every collection the index tools use is suffixed with the conversation's thread id (the user id plus the session id). Evaluation records run as separate conversations (each record gets its own session id by default), so each record reads from and writes to its own collections, and one conversation does not influence the results of another — an evaluation record cannot retrieve pages that a different record indexed.
+The second reason is handled by isolating each conversation:
 
-As an extra measure, every collection the agent creates during an evaluation run is tagged with `created_during_evals: "true"`, and when the run finishes (even if it fails), the evals code deletes every collection in the Chroma database it used that carries that tag. This makes the deletion safe even if someone points the evals at the production Chroma database by mistake: only the collections created during the evals run are deleted, and everything else is left untouched.
+- Every collection the index tools use is suffixed with the conversation's thread id (the user id plus the session id).
+- Evaluation records run as separate conversations (each record gets its own session id by default), so each record reads from and writes to its own collections.
+- One conversation does not influence the results of another — an evaluation record cannot retrieve pages that a different record indexed.
+
+- As an extra measure, every collection the agent creates during an evaluation run is tagged with `created_during_evals: "true"`, and when the run finishes (even if it fails), the evals code deletes every collection in the Chroma database it used that carries that tag.
+- This makes the deletion safe even if someone points the evals at the production Chroma database by mistake: only the collections created during the evals run are deleted, and everything else is left untouched.
 
 ## Embeddings model migration
 
@@ -226,11 +260,27 @@ The migration proceeds in these steps:
 6. The temp collection takes the real name.
 7. The parked collection is deleted and the migration keys are stripped.
 
-- **In-progress marker** — before anything else, the migration sets `_migrating: true` and `_migrating_started_at` (a UTC timestamp) on the live collection. When the migration is re-run after a crash, a fresh marker is stamped on both the parked collection (so a concurrent run treats the collection as in progress rather than starting a second migration) and the live collection (so writers are blocked while the parked records are re-embedded and the live collection is taken over). Every decision point goes through a single status check (`get_collection_status` in the migration module), which resolves a `CollectionStatus` (`AVAILABLE`, `MIGRATING`, `PENDING_REPAIR`, `ABSENT`) from the collection's marker and its parked old collection: the collection object's metadata is cached by Chroma, so the live metadata is re-fetched by id, and a parked collection's fresh timestamp is treated as in-progress too. A fresh marker on either the live or the parked collection yields `MIGRATING` (the write fails fast with an error that tells the agent to retry once the migration finishes, so no data is mixed between models; a stale marker is cleared, with a logged warning, as a side effect of the check), leftovers of a crashed migration yield `PENDING_REPAIR`, and the same check runs when resolving the collection, as an early failure.
-- **Temporary collection** — the records are re-embedded into a temporary collection with a unique uuid-suffixed name. Its metadata carries `_migration_temp_for` (the source collection's id) and a started timestamp, and inherits the source collection's other metadata, so after the swap the migrated collection is indistinguishable from a newly created one. Records are copied in batches (512); each record keeps its plain-scalar user metadata, while its `_embeddings_model_name` and `_embeddings_computed_at` are re-stamped with the new model and the migration time. Records without a document are re-embedded as empty documents and non-scalar metadata values are dropped; both are logged with counts when they occur. If the source's record count changed mid-copy (an out-of-band write), the copy is retried once.
-- **The swap** — the old collection is *parked*, not deleted: it is renamed to `…__migrating-source`, the temp collection is renamed to the real name, and only then is the parked collection deleted. Parking first means a crash mid-swap loses nothing — the pre-migration data always exists under some name until the replacement has taken the real one. The name is briefly free between parking and the rename, and a concurrent run may create a fresh collection there; before renaming, the migration checks for such a collection, re-embeds its records into the temp and deletes it. If one appears after that check, the run fails and the next run resumes from the parked collection, merging that collection's records in the process — nothing is lost.
-- **Concurrent migrations** — the live collection is re-validated (same collection, still under the real name) immediately before the swap; if another migration already took it over, the second one aborts, deletes its own temp collection, and raises. A parked collection with a fresh timestamp is likewise treated as an in-progress migration by the status check, which is what stops two migrations of the same collection from running at once (including two resumes) and blocks writers in the window between parking and the resume's marker on the live collection.
-- **Crash recovery** — a crashed migration leaves a stale marker, an orphaned temp collection, and (if it crashed mid-swap) a parked collection. None of these blocks the system: the marker's timestamp acts as a 24-hour lease, and a stale marker is cleared (with a logged warning) by the next write or collection resolution. A migration that fails with a handled error cleans up after itself (deleting its temp collection and stripping the marker keys from the parked and live collections), so the next run resumes or retries immediately; only a hard crash can leave a *fresh* timestamp behind, and that blocks the collection for at most the lease duration — the same trade-off as any in-progress marker without a locking primitive. The next migration of the same collection deletes stale temp collections and, when a parked collection exists, **resumes from it** — re-embedding the parked records with the requested model, and re-embedding any records that were written to a fresh collection recreated under the real name while the migration was interrupted — before taking the name over and deleting the parked collection.
+- **In-progress marker** — before anything else, the migration sets `_migrating: true` and `_migrating_started_at` (a UTC timestamp) on the live collection.
+  - When the migration is re-run after a crash, a fresh marker is stamped on both the parked collection (so a concurrent run treats the collection as in progress rather than starting a second migration) and the live collection (so writers are blocked while the parked records are re-embedded and the live collection is taken over).
+  - Every decision point goes through a single status check (`get_collection_status` in the migration module), which resolves a `CollectionStatus` (`AVAILABLE`, `MIGRATING`, `PENDING_REPAIR`, `ABSENT`) from the collection's marker and its parked old collection. The collection object's metadata is cached by Chroma, so the live metadata is re-fetched by id, and a parked collection's fresh timestamp is treated as in-progress too.
+  - A fresh marker on either the live or the parked collection yields `MIGRATING`: the write fails fast with an error that tells the agent to retry once the migration finishes, so no data is mixed between models; a stale marker is cleared, with a logged warning, as a side effect of the check.
+  - Leftovers of a crashed migration yield `PENDING_REPAIR`, and the same check runs when resolving the collection, as an early failure.
+- **Temporary collection** — the records are re-embedded into a temporary collection with a unique uuid-suffixed name.
+  - Its metadata carries `_migration_temp_for` (the source collection's id) and a started timestamp, and inherits the source collection's other metadata, so after the swap the migrated collection is indistinguishable from a newly created one.
+  - Records are copied in batches (512); each record keeps its plain-scalar user metadata, while its `_embeddings_model_name` and `_embeddings_computed_at` are re-stamped with the new model and the migration time.
+  - Records without a document are re-embedded as empty documents and non-scalar metadata values are dropped; both are logged with counts when they occur.
+  - If the source's record count changed mid-copy (an out-of-band write), the copy is retried once.
+- **The swap** — the old collection is *parked*, not deleted: it is renamed to `…__migrating-source`, the temp collection is renamed to the real name, and only then is the parked collection deleted.
+  - Parking first means a crash mid-swap loses nothing — the pre-migration data always exists under some name until the replacement has taken the real one.
+  - The name is briefly free between parking and the rename, and a concurrent run may create a fresh collection there; before renaming, the migration checks for such a collection, re-embeds its records into the temp and deletes it.
+  - If one appears after that check, the run fails and the next run resumes from the parked collection, merging that collection's records in the process — nothing is lost.
+- **Concurrent migrations** — the live collection is re-validated (same collection, still under the real name) immediately before the swap; if another migration already took it over, the second one aborts, deletes its own temp collection, and raises.
+  - A parked collection with a fresh timestamp is likewise treated as an in-progress migration by the status check, which is what stops two migrations of the same collection from running at once (including two resumes) and blocks writers in the window between parking and the resume's marker on the live collection.
+- **Crash recovery** — a crashed migration leaves a stale marker, an orphaned temp collection, and (if it crashed mid-swap) a parked collection; none of these blocks the system.
+  - The marker's timestamp acts as a 24-hour lease, and a stale marker is cleared (with a logged warning) by the next write or collection resolution.
+  - A migration that fails with a handled error cleans up after itself (deleting its temp collection and stripping the marker keys from the parked and live collections), so the next run resumes or retries immediately.
+  - Only a hard crash can leave a *fresh* timestamp behind, and that blocks the collection for at most the lease duration — the same trade-off as any in-progress marker without a locking primitive.
+  - The next migration of the same collection deletes stale temp collections and, when a parked collection exists, **resumes from it** — re-embedding the parked records with the requested model, and re-embedding any records that were written to a fresh collection recreated under the real name while the migration was interrupted — before taking the name over and deleting the parked collection.
 
 Two practical consequences: the index use that detects the model change blocks for the whole re-embedding duration (so the migration runs inline, on the request path, and a large index makes that first tool call slow), and writers during a migration get a transient error rather than silently mixed data. Since Chroma has no locking primitive, the check-then-write is not atomic: a write that passes the marker check and then lands after the old collection has been parked is silently discarded with it (it never *mixes* — the parked collection is deleted, not merged), and writes that land after the deletion fail with a collection-not-found error, which the agent can retry. The loss window is the small gap between the swap's renames and deletion.
 
@@ -267,7 +317,8 @@ flowchart LR
     merge --> validated
 ```
 
-- **Deep merge** — dicts are merged recursively; scalars are replaced, so a later layer fully overrides a key. How lists are combined depends on the `list_merge_behaviour` constructor param: the default `overwrite` replaces the earlier list, while `extend` appends the later layer's items to the earlier layer's list.
+- **Deep merge** — dicts are merged recursively; scalars are replaced, so a later layer fully overrides a key.
+  - How lists are combined depends on the `list_merge_behaviour` constructor param: the default `overwrite` replaces the earlier list, while `extend` appends the later layer's items to the earlier layer's list.
 - **Merge directive tags** — a tag on a value forces how that node is merged, overriding the loader's default behaviour.
 
   | | Default behaviour | `!overwrite` | `!extend` | `!delete` | `!override-if-present` |
@@ -275,10 +326,17 @@ flowchart LR
   | Dicts | Merged recursively, always. | Replaces the whole section instead of merging. | No effect — merging is already the default. | Removes the key entirely. | Merges the subtree when the key was set by a lower layer; skips it without creating the key otherwise. |
   | Lists | Set by the `list_merge_behaviour` constructor param: `overwrite` (default) or `extend`. | Replaces the list. | Appends the items to the earlier layer's list. | Removes the key entirely. | Not allowed — the tag only accepts a mapping value. |
 
-  Tags are stripped during merging and never reach the validated model. `!delete` takes no value and is written bare after the key, e.g. `timeout: !delete`; it removes the key whether or not an earlier layer set it, and also applies to nested keys inside a section. `!override-if-present` merges its subtree as if the tag weren't there when the key exists with a non-null value (an empty mapping counts as present, while a bare `null` counts as absent); directives nested inside the subtree resolve against the merged section as usual, and the skipped subtree drops any directives inside it.
+  - Tags are stripped during merging and never reach the validated model.
+  - `!delete` takes no value and is written bare after the key, e.g. `timeout: !delete`; it removes the key whether or not an earlier layer set it, and also applies to nested keys inside a section.
+  - `!override-if-present` merges its subtree as if the tag weren't there when the key exists with a non-null value (an empty mapping counts as present, while a bare `null` counts as absent).
+  - Directives nested inside the subtree resolve against the merged section as usual, and the skipped subtree drops any directives inside it.
 - **Extend fallback** — `!extend` extends the earlier layer's list at that key. When the earlier layers hold no list there (missing key or non-list value), the value is simply set, which is the same as extending an empty list.
-- **Mixins** — any of the three file layers may declare a `_mixins` list; each entry references `mixins/<name>.yaml`, which is merged on top of the layer that declares it (in declaration order). Mixins let shared fragments be reused across configs and local overrides; the `_mixins` field itself is dropped before validation and is not recursed into. The `mixins/` folder is committed like the rest of the configs.
-- **Validation** — the merged result is validated into a pydantic model (`ApplicationConfig` for the agent) with `extra="forbid"`, so a typo'd key in any YAML file fails at load time. `ConfigLoader.validate_all_configs()` loads every named config (without local overrides) so committed configs are checked by the unit tests and pre-commit.
+- **Mixins** — any of the three file layers may declare a `_mixins` list; each entry references `mixins/<name>.yaml`, which is merged on top of the layer that declares it (in declaration order).
+  - Mixins let shared fragments be reused across configs and local overrides.
+  - The `_mixins` field itself is dropped before validation and is not recursed into.
+  - The `mixins/` folder is committed like the rest of the configs.
+- **Validation** — the merged result is validated into a pydantic model (`ApplicationConfig` for the agent) with `extra="forbid"`, so a typo'd key in any YAML file fails at load time.
+  - `ConfigLoader.validate_all_configs()` loads every named config (without local overrides) so committed configs are checked by the unit tests and pre-commit.
 - **Local overrides** — files named `X.local.yaml` are the mechanism for per-machine changes (e.g. pointing `dev` at a different local model) without touching committed files.
 - **Loader configuration** — the loader is configurable via its constructor, e.g. base folder, common config filename, mixins folder, mixins field name, local-override infix, and file extension.
 
@@ -357,8 +415,20 @@ flowchart TB
     gateway -->|ec2 model| ec2
 ```
 
-- **Newer MacBook (M5 Pro)** — dedicated to serving models through [OMLX](https://omlx.ai/), reachable over the local network. Its wired memory limit is raised as high as possible and no other applications run on it, so it is used for model serving only.
-- **Older MacBook (host)** — runs VS Code on the host, which opens a remote CLI in the Ubuntu VM over SSH and edits the code in the VM directly using the Remote-SSH extension. A browser on the host is used to view the MLflow and Phoenix UIs and the agent's web UIs; VS Code exposes the VM's service ports on 0.0.0.0 on the host. [VMware](https://www.vmware.com/) hosts the Ubuntu VM on this machine.
-- **Ubuntu VM** — stores the code (the git repo) and runs all the scripts, the Docker services, and the [Pi](https://pi.dev) agentic harness. The Tech Market Researcher Agent is run from the CLI or from a web UI — the Gradio App (on port `8899`) or the Textual App (on port `8898`), both listening on `0.0.0.0`. It is deliberately a sandbox: it holds no secrets other than the ones this project needs and no personal user data.
-- **Models** — Pi talks directly to the OMLX server; the DeepAgents agent goes through the MLflow AI Gateway, which routes to the OMLX server (default) or to [AWS Bedrock](https://aws.amazon.com/bedrock/), or it talks directly to the EC2 inference server over the tailnet (when the agent config's model provider is set to `ec2_inference`). The agent also talks to the OMLX server directly for document embeddings (the web page index), since the gateway does not proxy the embeddings endpoint. The gateway uses a long-term Bedrock API key to access Bedrock, which grants access to specific models only (Amazon Nova chat models) and can be activated or deactivated at will. The full list of gateway models is in [models.md](models.md).
-- **Mobile phone** — [Tailscale](https://tailscale.com/) is a software-defined mesh VPN, running on both the Ubuntu VM and the phone. It is configured with one-way access from the phone to the VM (the VM is sandboxed), so the browser on the phone can reach any UI running on the VM, for example: the MLflow UI, Phoenix and the agent's web UIs.
+- **Newer MacBook (M5 Pro)** — dedicated to serving models through [OMLX](https://omlx.ai/), reachable over the local network.
+  - Its wired memory limit is raised as high as possible and no other applications run on it, so it is used for model serving only.
+- **Older MacBook (host)** — runs VS Code on the host, which opens a remote CLI in the Ubuntu VM over SSH and edits the code in the VM directly using the Remote-SSH extension.
+  - A browser on the host is used to view the MLflow and Phoenix UIs and the agent's web UIs; VS Code exposes the VM's service ports on 0.0.0.0 on the host.
+  - [VMware](https://www.vmware.com/) hosts the Ubuntu VM on this machine.
+- **Ubuntu VM** — stores the code (the git repo) and runs all the scripts, the Docker services, and the [Pi](https://pi.dev) agentic harness.
+  - The Tech Market Researcher Agent is run from the CLI or from a web UI — the Gradio App (on port `8899`) or the Textual App (on port `8898`), both listening on `0.0.0.0`.
+  - It is deliberately a sandbox: it holds no secrets other than the ones this project needs and no personal user data.
+- **Models** — the model providers, and how the agent reaches them.
+  - Pi talks directly to the OMLX server.
+  - The DeepAgents agent goes through the MLflow AI Gateway, which routes to the OMLX server (default) or to [AWS Bedrock](https://aws.amazon.com/bedrock/).
+  - The agent can also talk directly to the EC2 inference server over the tailnet (when the agent config's model provider is set to `ec2_inference`).
+  - The agent also talks to the OMLX server directly for document embeddings (the web page index), since the gateway does not proxy the embeddings endpoint.
+  - The gateway uses a long-term Bedrock API key to access Bedrock, which grants access to specific models only (Amazon Nova chat models) and can be activated or deactivated at will.
+  - The full list of gateway models is in [models.md](models.md).
+- **Mobile phone** — [Tailscale](https://tailscale.com/) is a software-defined mesh VPN, running on both the Ubuntu VM and the phone.
+  - It is configured with one-way access from the phone to the VM (the VM is sandboxed), so the browser on the phone can reach any UI running on the VM, for example: the MLflow UI, Phoenix and the agent's web UIs.
