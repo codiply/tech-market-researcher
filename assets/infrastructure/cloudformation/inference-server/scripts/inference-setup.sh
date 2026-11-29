@@ -568,7 +568,10 @@ chmod -R a+rX /opt/vllm
 USER_HOME="/home/ubuntu"
 mkdir -p "$USER_HOME"
 # Shared prologue for all serve scripts: venv, shared HF cache, and the
-# serving port (defined once here, used by every serve script).
+# serving port (defined once here, used by every serve script). The
+# vllm-serve unit points at these exact filenames (serve-${MODEL}.sh,
+# which in turn sources serve.env) — renaming or moving them breaks the
+# systemd service and manual serving.
 cat > "$USER_HOME/serve.env" <<'EOF'
 export HF_HOME=/opt/vllm/hf-cache
 export SERVING_PORT=8000
@@ -672,6 +675,10 @@ After=network-online.target
 [Service]
 Type=simple
 ExecStart=/bin/bash /home/ubuntu/serve-${MODEL}.sh
+# Supervised across reboots and instance stop/start: systemd restarts this
+# unit at every boot. TimeoutStartSec=infinity because loading the model
+# into the GPU takes several minutes; Restart=on-failure + RestartSec=30
+# retries early failures (e.g. GPU not ready right after boot).
 Restart=on-failure
 RestartSec=30
 TimeoutStartSec=infinity
