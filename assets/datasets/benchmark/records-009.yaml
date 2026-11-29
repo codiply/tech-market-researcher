@@ -1,0 +1,19 @@
+- input:
+    messages:
+    - role: user
+      content: >-
+        What is the front page of Hacker News currently about? Group the front-page
+        stories into a few themes, and highlight the story with the most engagement.
+  guidelines:
+  - The response must be based on the stories fetched from the Hacker News front page,
+    not on memory of what is typically posted there.
+  - The response must group the stories into a small number of themes, with each theme
+    described briefly.
+  - When highlighting the most engaged story, the response must mention its point count
+    and comment count.
+  expected_tool_calls:
+  - name: fetch_page
+    arguments:
+      url: https://news.ycombinator.com/
+  tags:
+    capability_under_test: fetch_page
