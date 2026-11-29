@@ -4,61 +4,110 @@
 
 ```mermaid
 flowchart LR
-    subgraph agent["Agent"]
-        main["main / supervisor agent"]
-    end
+    agent["Agent"]
+    gateway["AI Gateway<br/>/gateway/mlflow/v1"]
+    models["Model servers<br/>OMLX · Bedrock · vLLM"]
+    search["Search<br/>SearXNG · Tavily"]
+    index["Web page index<br/>Chroma"]
+    obs["Observability<br/>MLflow · Phoenix"]
+    evals["Evaluations"]
 
-    subgraph evals["Evaluations"]
-        mlflow_evals["MLflow evaluations"]
-        phoenix_evals["Phoenix evaluations"]
-    end
+    agent -->|LLM requests| gateway
+    gateway --> models
+    agent --> search
+    agent --> index
+    agent --> obs
+    evals -->|runs the agent| agent
+    evals -->|judge requests| gateway
+```
 
+The diagram is a high-level overview; each area is detailed in a subdiagram below (node names are shared between the subdiagrams).
+
+### Agent runtime & models
+
+```mermaid
+flowchart LR
+    subgraph host["Host (Ubuntu VM)"]
+        main["supervisor agent"]
+        agent_fs[".storage/agent/backend<br/>Agent file storage (on-disk)"]
+        minikube["minikube<br/>Kubernetes cluster (sandbox pods)"]
+    end
     subgraph docker["Docker (docker compose)"]
-        subgraph mlflow_box["mlflow_server — MLflow"]
-            gateway["AI Gateway<br/>/gateway/mlflow/v1"]
-            traces["Traces from the agent"]
-            datasets["Datasets"]
-            eval_runs["Evaluation runs"]
-        end
-        mlflow_db["mlflow_db<br/>Postgres 17"]
-        searxng["searxng<br/>SearXNG metasearch"]
-        valkey["searxng_valkey<br/>Valkey (rate limiting)"]
-        minio["minio<br/>S3 storage (MLflow artifacts)"]
-        pgadmin["pgadmin<br/>Postgres web UI"]
-        subgraph phoenix_box["phoenix_server — Phoenix"]
-            phoenix_server["Observability<br/>& traces"]
-            phoenix_datasets["Datasets<br/>& experiments"]
-        end
-        phoenix_db["phoenix_db<br/>Postgres 17"]
+        gateway["AI Gateway<br/>/gateway/mlflow/v1"]
         agent_db["agent_db<br/>Postgres 17"]
-        chroma["chroma<br/>Chroma (vector store)"]
-        chroma_evals["chroma_evals<br/>Chroma (evals vector store)"]
-        chroma_admin["chroma_admin<br/>Chroma Admin UI"]
     end
-
-    agent_fs[".storage/agent/backend<br/>Agent file storage (on-disk)"]
-    minikube["minikube<br/>Kubernetes cluster (sandbox pods)"]
-
     macbook["MacBook (M5 Pro)<br/>OMLX server<br/>e.g. Qwen3.8-27B-oQ4e-mtp"]
     aws["AWS Bedrock<br/>e.g. eu.amazon.nova-2-lite-v1"]
     ec2["EC2 inference server (vLLM)"]
+
+    main -->|LLM requests| gateway
+    gateway -->|local model| macbook
+    gateway -->|cloud model| aws
+    gateway -->|ec2 model| ec2
+    main -->|embeddings, not via gateway| macbook
+    main -->|LLM requests, direct| ec2
+    main -->|conversation checkpoints| agent_db
+    main -->|backend: on-disk filesystem| agent_fs
+    main -->|backend: sandbox pod| minikube
+```
+
+- **Agent** — an agent built on [LangChain](https://www.langchain.com) [deepagents](https://github.com/langchain-ai/deepagents) framework (currently just the main/supervisor agent), run interactively from the CLI or from a web UI (a [Gradio](https://gradio.app) app or a [Textual](https://github.com/Textualize/textual) app; see Developer Setup).
+  - The conversation state is checkpointed by the LangGraph checkpointer, selected in the agent config: in-memory (per process) or Postgres, stored in a dedicated schema of the agent database so the conversation persists across UI restarts.
+  - The backend for the agent's filesystem tools is selected in the agent config:
+    - On-disk (default) — a dedicated directory in virtual mode, so the agent's file operations are confined to its own storage area (with a cap on the size of individual files it can read).
+    - Sandbox — file operations, and shell commands via the `execute` tool, run inside an ephemeral pod in the minikube cluster, created at agent startup through the active kubeconfig and deleted at shutdown; it requires no cluster-side installation.
+- **[MLflow](https://mlflow.org) AI Gateway** — proxies OpenAI-compatible requests to either the local [OMLX](https://omlx.ai/) server on the MacBook (default) or [AWS Bedrock](https://aws.amazon.com/bedrock/), and records the agent's traces.
+  - It also monitors token usage and cost in real time, and supports budgets that cap spending, so a runaway agent run can't keep consuming tokens and money indefinitely.
+
+### Agent tools & capabilities
+
+```mermaid
+flowchart LR
+    main["supervisor agent"]
+    subgraph docker["Docker (docker compose)"]
+        searxng["searxng<br/>SearXNG metasearch"]
+        valkey["searxng_valkey<br/>Valkey (rate limiting)"]
+        chroma["chroma<br/>Chroma (vector store)"]
+        chroma_evals["chroma_evals<br/>Chroma (evals vector store)"]
+    end
     tavily["Tavily<br/>search API"]
     engines["Search engines"]
     web["Web pages"]
+    macbook["MacBook (M5 Pro)<br/>OMLX server<br/>e.g. Qwen3.8-27B-oQ4e-mtp"]
 
-    main -->|LLM requests| gateway
-    main -->|trace logging| traces
-    main -->|trace logging| phoenix_server
     main -->|search tool| searxng
     main -->|search tool - alternative| tavily
     main -->|fetch_page tool| web
     main -->|web page index tools| chroma
     main -->|web page index tools, when run from the evals| chroma_evals
-    main -->|backend: on-disk filesystem (default)| agent_fs
-    main -->|backend: sandbox, creates & manages pod| minikube
     main -->|embeddings, not via gateway| macbook
-    main -->|LLM requests, direct| ec2
-    main -->|conversation checkpoints| agent_db
+    searxng -->|queries| engines
+    searxng --> valkey
+```
+
+- **Search** — the agent's search tool uses either the local [SearXNG](https://docs.searxng.org/) metasearch backend (which fans out to many public search engines) or the [Tavily](https://tavily.com) API, one or the other.
+  - It returns result titles, URLs and snippets only; a separate `fetch_page` tool fetches the content of individual pages (as markdown) when the agent needs it.
+- **Web page index** — the agent indexes web pages in the Chroma vector store and queries them with similarity search; documents are embedded by the OMLX embeddings endpoint, called directly by the agent (the AI Gateway does not proxy embeddings).
+
+### Evaluation platforms
+
+```mermaid
+flowchart LR
+    subgraph host["Host (Ubuntu VM)"]
+        main["supervisor agent"]
+        mlflow_evals["MLflow evaluations"]
+        phoenix_evals["Phoenix evaluations"]
+    end
+    subgraph docker["Docker (docker compose)"]
+        subgraph mlflow_box["mlflow_server — MLflow"]
+            gateway["AI Gateway<br/>/gateway/mlflow/v1"]
+            datasets["Datasets"]
+            eval_runs["Evaluation runs"]
+        end
+        phoenix_datasets["Datasets<br/>& experiments"]
+        chroma_evals["chroma_evals<br/>Chroma (evals vector store)"]
+    end
+
     mlflow_evals -->|runs the agent| main
     mlflow_evals -->|judge requests| gateway
     mlflow_evals -->|reads datasets| datasets
@@ -67,42 +116,57 @@ flowchart LR
     phoenix_evals -->|judge requests| gateway
     phoenix_evals -->|reads datasets| phoenix_datasets
     phoenix_evals -->|experiments| phoenix_datasets
+    main -->|web page index tools, when run from the evals| chroma_evals
+```
+
+The evaluation code runs the agent over an evaluation dataset and scores each record with an LLM judge that also goes through the AI Gateway.
+
+- Two platforms are supported: **MLflow** (datasets and results live in MLflow) and **Phoenix** (datasets and results are stored as a Phoenix experiment in Phoenix).
+- When the agent is run from the evaluations, its web page index points at the dedicated `chroma_evals` Chroma instance instead of the main one, so evaluation runs do not pollute the agent's own index (see Evals vector store isolation).
+
+### Supporting services
+
+```mermaid
+flowchart LR
+    main["supervisor agent"]
+    subgraph docker["Docker (docker compose)"]
+        subgraph mlflow_box["mlflow_server — MLflow"]
+            traces["Traces from the agent"]
+        end
+        subgraph phoenix_box["phoenix_server — Phoenix"]
+            phoenix_server["Observability<br/>& traces"]
+            phoenix_datasets["Datasets<br/>& experiments"]
+        end
+        gateway["AI Gateway<br/>/gateway/mlflow/v1"]
+        mlflow_db["mlflow_db<br/>Postgres 17"]
+        minio["minio<br/>S3 storage (MLflow artifacts)"]
+        phoenix_db["phoenix_db<br/>Postgres 17"]
+        agent_db["agent_db<br/>Postgres 17"]
+        chroma["chroma<br/>Chroma (vector store)"]
+        chroma_evals["chroma_evals<br/>Chroma (evals vector store)"]
+        chroma_admin["chroma_admin<br/>Chroma Admin UI"]
+        pgadmin["pgadmin<br/>Postgres web UI"]
+    end
+
+    main -->|trace logging| traces
+    main -->|trace logging| phoenix_server
     phoenix_server -->|stores datasets & experiments| phoenix_datasets
     phoenix_server -->|providers call LLMs via gateway| gateway
-    gateway -->|local model| macbook
-    gateway -->|cloud model| aws
-    gateway -->|ec2 model| ec2
-    searxng -->|queries| engines
-    searxng --> valkey
     mlflow_box -->|backend store| mlflow_db
     mlflow_box -->|artifacts| minio
+    phoenix_box -->|backend store| phoenix_db
     pgadmin -->|manages| mlflow_db
-    phoenix_server -->|backend store| phoenix_db
     pgadmin -->|manages| phoenix_db
     pgadmin -->|manages| agent_db
     chroma_admin -->|manages| chroma
     chroma_admin -->|manages| chroma_evals
 ```
 
-- **Agent** — an agent built on [LangChain](https://www.langchain.com) [deepagents](https://github.com/langchain-ai/deepagents) framework (currently just the main/supervisor agent), run interactively from the CLI or from a web UI (a [Gradio](https://gradio.app) app or a [Textual](https://github.com/Textualize/textual) app; see Developer Setup).
-  - LLM requests go through the [MLflow](https://mlflow.org) AI Gateway; every run is traced back to MLflow and Phoenix.
-  - The conversation state is checkpointed by the LangGraph checkpointer, selected in the agent config: in-memory (per process) or Postgres, stored in a dedicated schema of the agent database so the conversation persists across UI restarts.
-  - The backend for the agent's filesystem tools is selected in the agent config:
-    - On-disk (default) — a dedicated directory in virtual mode, so the agent's file operations are confined to its own storage area (with a cap on the size of individual files it can read).
-    - Sandbox — file operations, and shell commands via the `execute` tool, run inside an ephemeral pod in the minikube cluster, created at agent startup through the active kubeconfig and deleted at shutdown; it requires no cluster-side installation.
-- **Evaluations** — the evaluation code runs the agent over an evaluation dataset and scores each record with an LLM judge that also goes through the AI Gateway.
-  - Two platforms are supported: **MLflow** (datasets and results live in MLflow) and **Phoenix** (datasets and results are stored as a Phoenix experiment in Phoenix).
-  - When the agent is run from the evaluations, its web page index points at the dedicated `chroma_evals` Chroma instance instead of the main one, so evaluation runs do not pollute the agent's own index (see Evals vector store isolation).
-- **MLflow AI Gateway** — proxies OpenAI-compatible requests to either the local [OMLX](https://omlx.ai/) server on the MacBook (default) or [AWS Bedrock](https://aws.amazon.com/bedrock/), and records the agent's traces.
-  - It also monitors token usage and cost in real time, and supports budgets that cap spending, so a runaway agent run can't keep consuming tokens and money indefinitely.
-- **Search** — the agent's search tool uses either the local [SearXNG](https://docs.searxng.org/) metasearch backend (which fans out to many public search engines) or the [Tavily](https://tavily.com) API, one or the other.
-  - It returns result titles, URLs and snippets only; a separate `fetch_page` tool fetches the content of individual pages (as markdown) when the agent needs it.
-- **Web page index** — the agent indexes web pages in the Chroma vector store and queries them with similarity search; documents are embedded by the OMLX embeddings endpoint, called directly by the agent (the AI Gateway does not proxy embeddings).
-- **Supporting containers** — the supporting Docker services:
+- Every agent run is traced back to MLflow and Phoenix ([Arize Phoenix](https://arize.com) is the LLM/agent observability platform); Phoenix's LLM providers are configured to call models through the AI Gateway.
+- Supporting Docker services:
   - Three separate [Postgres](https://www.postgresql.org) instances: MLflow's backend store, Phoenix's backend store, and the agent's database.
   - Two [Chroma](https://www.trychroma.com/) instances: the agent's vector store and a second one for the evals.
   - [Chroma Admin](https://github.com/flanker/chromadb-admin) — the web UI for the Chroma instances.
-  - [Arize Phoenix](https://arize.com) — LLM/agent observability.
   - [MinIO](https://min.io) — artifact storage.
   - [pgAdmin](https://www.pgadmin.org) — database UI for all three Postgres instances.
 
