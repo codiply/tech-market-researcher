@@ -52,18 +52,23 @@ supervisor:
   capabilities:
     runtime_context_debugger:
       enabled: true
+      include_in_interpreter: true
     current_datetime:
       enabled: true
+      include_in_interpreter: true
     fetch_page:
       enabled: true
+      include_in_interpreter: true
     search:
       enabled: true
+      include_in_interpreter: true
       provider: searxng
-      # provider: tavily
     todo_list:
       enabled: true
+      include_in_interpreter: true
     webpage_indexer:
       enabled: true
+      include_in_interpreter: true
       collection_name: webpage-index
       embeddings_model:
         provider: omlx

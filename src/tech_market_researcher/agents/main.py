@@ -166,11 +166,12 @@ async def create_agent(
         backend, backend_resources = build_agent_backend(config.supervisor.backend)
         async_releasable_resources.extend(backend_resources)
         skills = materialize_skill_bundles(backend, config.supervisor.skill_bundles)
+        capability_toolset = await build_tool_list(config)
         agent = create_deep_agent(
             model=model,
             system_prompt=config.supervisor.system_prompt,
-            tools=await build_tool_list(config),
-            middleware=build_middleware_list(capabilities),
+            tools=capability_toolset.flattened_tools(),
+            middleware=build_middleware_list(capabilities, capability_toolset),
             context_schema=AgentRuntimeContext,
             checkpointer=checkpointer,
             skills=skills or None,

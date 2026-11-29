@@ -1,11 +1,14 @@
 """Builders that turn the capabilities config into agent tools and middlewares."""
 
+import logging
 from datetime import datetime, timezone
 from typing import Any
 
 from langchain.agents.middleware import TodoListMiddleware
+from langchain.agents.middleware.todo import write_todos
 from langchain.agents.middleware.types import AgentMiddleware
 from langchain_core.tools import BaseTool
+from langchain_quickjs import CodeInterpreterMiddleware
 
 from tech_market_researcher.capabilities.clock import current_datetime
 from tech_market_researcher.capabilities.indexing import (
@@ -19,17 +22,76 @@ from tech_market_researcher.capabilities.indexing import (
 from tech_market_researcher.capabilities.runtime_context import runtime_context_debugger
 from tech_market_researcher.capabilities.search import get_search_tool
 from tech_market_researcher.capabilities.webpage import fetch_page
-from tech_market_researcher.core.configuration import ApplicationConfig, CapabilitiesConfig
+from tech_market_researcher.core.common import BasePydanticModel
+from tech_market_researcher.core.configuration import (
+    ApplicationConfig,
+    CapabilitiesConfig,
+    TodoListConfig,
+    ToolCapabilityConfig,
+    WebpageIndexerConfig,
+)
 from tech_market_researcher.core.webpage import domain_from_url, fetch_as_markdown
 from tech_market_researcher.integrations.chroma.collection import EmbeddingModelMismatchBehavior
 from tech_market_researcher.integrations.chroma.common import get_client
 
+logger = logging.getLogger(__name__)
 
-def build_middleware_list(config: CapabilitiesConfig) -> list[AgentMiddleware[Any, Any, Any]]:
-    """Build the middleware list enabled in the capabilities config."""
+
+class CapabilityTools(BasePydanticModel):
+    """One capability: its config and the tools it produces (a config may produce several)."""
+
+    config: ToolCapabilityConfig
+    tools: list[BaseTool]
+
+    @property
+    def enabled(self) -> bool:
+        """Whether this capability contributes tools to the agent."""
+        return self.config.enabled
+
+    @property
+    def include_in_interpreter(self) -> bool:
+        """Whether its tools are exposed to the code interpreter (implies the capability is enabled)."""
+        return self.config.enabled and self.config.include_in_interpreter
+
+
+class CapabilityToolset(BasePydanticModel):
+    """All the capability tools built for the agent: one entry per enabled capability."""
+
+    tools: list[CapabilityTools]
+
+    def flattened_tools(self) -> list[BaseTool]:
+        """Flatten the per-capability tool lists into the agent's tools list."""
+        return [tool for capability in self.tools for tool in capability.tools]
+
+    def interpreter_tool_names(self, todo_list: TodoListConfig) -> list[str]:
+        """Names of the tools the code interpreter can call via programmatic tool
+        calling: the tools of the capabilities exposed to it, plus the todo-list tool
+        when it is exposed as well."""
+        names: list[str] = [
+            tool.name for capability in self.tools if capability.include_in_interpreter for tool in capability.tools
+        ]
+        if todo_list.include_in_interpreter:
+            names.append(write_todos.name)
+        return names
+
+
+def build_middleware_list(
+    config: CapabilitiesConfig,
+    capability_toolset: CapabilityToolset,
+) -> list[AgentMiddleware[Any, Any, Any]]:
+    """Build the middleware list: the capabilities enabled in the config, plus the code
+    interpreter, which gets programmatic access to the tools of the capabilities
+    exposed to it."""
     middlewares: list[AgentMiddleware[Any, Any, Any]] = []
     if config.todo_list.enabled:
         middlewares.append(TodoListMiddleware())
+    interpreter_tool_names = capability_toolset.interpreter_tool_names(config.todo_list)
+    logger.info(
+        "adding the code interpreter middleware, with programmatic tool calling for: %s",
+        interpreter_tool_names or "no tools",
+    )
+    ptc: list[str | BaseTool] | None = list(interpreter_tool_names) or None
+    middlewares.append(CodeInterpreterMiddleware(ptc=ptc))
     return middlewares
 
 
@@ -81,42 +143,46 @@ WEBPAGE_INDEX_METADATA_MAPPERS = [
 ]
 
 
-async def build_tool_list(config: ApplicationConfig) -> list[BaseTool]:
-    """Build the tools list from the capabilities config."""
+async def _build_webpage_index_tools(config: ApplicationConfig, indexer: WebpageIndexerConfig) -> list[BaseTool]:
+    """Build the web page index tools for the enabled indexer capability."""
+    assert indexer.collection_name is not None  # Validated by WebpageIndexerConfig
+    assert indexer.embeddings_model is not None  # Validated by WebpageIndexerConfig
+    client = await get_client(config.indexing.chroma_url_env_var)
+    return await build_index_tools(
+        client,
+        IndexToolsParams(
+            tool_name_prefix=WEBPAGE_INDEX_TOOL_NAME_PREFIX,
+            collection_name=indexer.collection_name,
+            collection_description=WEBPAGE_INDEX_COLLECTION_DESCRIPTION,
+            is_document_id_required=True,
+            document_id_description=WEBPAGE_INDEX_DOCUMENT_ID_DESCRIPTION,
+            metadata_parameters=WEBPAGE_INDEX_METADATA_PARAMETERS,
+            metadata_mappers=WEBPAGE_INDEX_METADATA_MAPPERS,
+            embeddings_model=config.get_model_connection_details(indexer.embeddings_model),
+            document_fetcher=_fetch_webpage_with_metadata,
+            chunk_size_tokens=indexer.chunk_size_tokens,
+            chunk_overlap_tokens=indexer.chunk_overlap_tokens,
+            do_suffix_collection_name_with_thread_id=(config.indexing.do_suffix_collection_name_with_thread_id),
+            additional_collection_metadata=config.indexing.additional_collection_metadata,
+            mismatch_behavior=EmbeddingModelMismatchBehavior(config.indexing.embedding_model_mismatch_behavior),
+        ),
+    )
+
+
+async def build_tool_list(config: ApplicationConfig) -> CapabilityToolset:
+    """Build the capability tools from the capabilities config, one entry per enabled capability."""
     capabilities = config.supervisor.capabilities
-    tools = []
-    if capabilities.search.enabled:
-        tools.append(get_search_tool(capabilities.search))
-    if capabilities.fetch_page.enabled:
-        tools.append(fetch_page)
-    if capabilities.runtime_context_debugger.enabled:
-        tools.append(runtime_context_debugger)
-    if capabilities.current_datetime.enabled:
-        tools.append(current_datetime)
+    capability_tools = [
+        CapabilityTools(config=capabilities.search, tools=[get_search_tool(capabilities.search)]),
+        CapabilityTools(config=capabilities.fetch_page, tools=[fetch_page]),
+        CapabilityTools(config=capabilities.runtime_context_debugger, tools=[runtime_context_debugger]),
+        CapabilityTools(config=capabilities.current_datetime, tools=[current_datetime]),
+    ]
     if capabilities.webpage_indexer.enabled:
-        indexer = capabilities.webpage_indexer
-        assert indexer.collection_name is not None  # Validated by WebpageIndexerConfig
-        assert indexer.embeddings_model is not None  # Validated by WebpageIndexerConfig
-        client = await get_client(config.indexing.chroma_url_env_var)
-        tools.extend(
-            await build_index_tools(
-                client,
-                IndexToolsParams(
-                    tool_name_prefix=WEBPAGE_INDEX_TOOL_NAME_PREFIX,
-                    collection_name=indexer.collection_name,
-                    collection_description=WEBPAGE_INDEX_COLLECTION_DESCRIPTION,
-                    is_document_id_required=True,
-                    document_id_description=WEBPAGE_INDEX_DOCUMENT_ID_DESCRIPTION,
-                    metadata_parameters=WEBPAGE_INDEX_METADATA_PARAMETERS,
-                    metadata_mappers=WEBPAGE_INDEX_METADATA_MAPPERS,
-                    embeddings_model=config.get_model_connection_details(indexer.embeddings_model),
-                    document_fetcher=_fetch_webpage_with_metadata,
-                    chunk_size_tokens=indexer.chunk_size_tokens,
-                    chunk_overlap_tokens=indexer.chunk_overlap_tokens,
-                    do_suffix_collection_name_with_thread_id=config.indexing.do_suffix_collection_name_with_thread_id,
-                    additional_collection_metadata=config.indexing.additional_collection_metadata,
-                    mismatch_behavior=EmbeddingModelMismatchBehavior(config.indexing.embedding_model_mismatch_behavior),
-                ),
+        capability_tools.append(
+            CapabilityTools(
+                config=capabilities.webpage_indexer,
+                tools=await _build_webpage_index_tools(config, capabilities.webpage_indexer),
             )
         )
-    return tools
+    return CapabilityToolset(tools=[capability for capability in capability_tools if capability.enabled])

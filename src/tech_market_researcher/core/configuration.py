@@ -93,45 +93,51 @@ class SearchProvider(str, Enum):
     SEARXNG = "searxng"
 
 
-class SearchToolConfig(BasePydanticModel):
-    """Search tool settings. Omit the section (or set enabled: false) to disable."""
+class ToolCapabilityConfig(BasePydanticModel):
+    """Base for capability sections that expose tools to the agent. Omit the section (or set
+    enabled: false) to disable."""
 
     enabled: bool = False
+    # Expose the tool(s) to the code interpreter for programmatic tool calling.
+    include_in_interpreter: bool = False
+
+    @model_validator(mode="after")
+    def _check_interpreter_requires_enabled(self) -> "ToolCapabilityConfig":
+        if self.include_in_interpreter and not self.enabled:
+            msg = "include_in_interpreter requires the capability to be enabled"
+            raise ValueError(msg)
+        return self
+
+
+class SearchToolConfig(ToolCapabilityConfig):
+    """Search tool settings. Omit the section (or set enabled: false) to disable."""
+
     provider: SearchProvider = SearchProvider.SEARXNG
 
 
-class FetchPageConfig(BasePydanticModel):
+class FetchPageConfig(ToolCapabilityConfig):
     """Fetch-page tool settings. Omit the section (or set enabled: false) to disable."""
 
-    enabled: bool = False
+
+class TodoListConfig(ToolCapabilityConfig):
+    """Todo-list middleware settings. Exposes a `write_todos` tool to the agent."""
 
 
-class TodoListConfig(BasePydanticModel):
-    """Todo-list middleware settings."""
-
-    enabled: bool = False
-
-
-class RuntimeContextDebuggerConfig(BasePydanticModel):
+class RuntimeContextDebuggerConfig(ToolCapabilityConfig):
     """Runtime-context debugger tool settings. Omit the section (or set enabled: false) to disable."""
 
-    enabled: bool = False
 
-
-class CurrentDateTimeConfig(BasePydanticModel):
+class CurrentDateTimeConfig(ToolCapabilityConfig):
     """Current-datetime tool settings. Omit the section (or set enabled: false) to disable."""
 
-    enabled: bool = False
 
-
-class WebpageIndexerConfig(BasePydanticModel):
+class WebpageIndexerConfig(ToolCapabilityConfig):
     """Web-page indexer tool settings. Omit the section (or set enabled: false) to disable.
 
     Fetched pages are chunked into token-bounded chunks before being embedded, so each chunk stays
     within the embeddings model's input limit and remains individually retrievable.
     """
 
-    enabled: bool = False
     collection_name: str | None = None
     embeddings_model: ModelConfig | None = None
     chunk_size_tokens: int = 500

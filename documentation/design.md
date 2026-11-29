@@ -88,6 +88,8 @@ flowchart LR
 - **Search** — the agent's search tool uses either the local [SearXNG](https://docs.searxng.org/) metasearch backend (which fans out to many public search engines) or the [Tavily](https://tavily.com) API, one or the other.
   - It returns result titles, URLs and snippets only; a separate `fetch_page` tool fetches the content of individual pages (as markdown) when the agent needs it.
 - **Web page index** — the agent indexes web pages in the Chroma vector store and queries them with similarity search; documents are embedded by the OMLX embeddings endpoint, called directly by the agent (the AI Gateway does not proxy embeddings).
+- **Code interpreter** — an in-process JavaScript REPL ([QuickJS](https://quickjs.readthedocs.io/) via the [langchain-quickjs](https://pypi.org/project/langchain-quickjs/) middleware) exposes an `eval` tool for computation and data processing without a shell. Each conversation gets its own REPL slot, so script state does not leak between conversations. The REPL has no access to the agent's filesystem backend.
+  - A capability section's `include_in_interpreter` setting makes that capability's tools callable from the REPL through a programmatic tool-calling bridge, subject to a per-call budget; the todo-list capability exposes its `write_todos` tool the same way. Setting `include_in_interpreter: true` on a capability that is disabled is a config validation error.
 
 ### Evaluation platforms
 
