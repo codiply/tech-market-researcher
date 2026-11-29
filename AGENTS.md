@@ -10,6 +10,10 @@ Always pin dependencies in `pyproject.toml` with three-component compatible-rele
 
 Always pin docker images in `docker-compose.yml` to a specific version tag, never `latest`.
 
+## Errors
+
+Errors raised in the `tech_market_researcher` main logic should be subclasses of `BaseTechMarketResearcherError` (`core/errors.py`).
+
 ## Architecture diagrams
 
 The diagrams live in `documentation/design.md` (linked from the README). The main architecture diagram does not include the bootstrap script itself; the separate `Bootstrapping` diagram covers the services it provisions. Node names should stay consistent between the diagrams. Remind the user to update them whenever the implementation changes and a diagram no longer matches.

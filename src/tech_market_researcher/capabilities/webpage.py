@@ -4,6 +4,7 @@ from enum import Enum
 
 from langchain.tools import tool
 
+from tech_market_researcher.core.errors import ToolExecutionError
 from tech_market_researcher.core.webpage import fetch_as_markdown
 
 
@@ -31,4 +32,4 @@ def fetch_page(
     """
     if output_format is FetchPageOutputFormat.MARKDOWN:
         return fetch_as_markdown(url)
-    raise ValueError(f"Unsupported output format: {output_format}")
+    raise ToolExecutionError(f"Unsupported output format: {output_format}")

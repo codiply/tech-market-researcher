@@ -30,7 +30,12 @@ from tech_market_researcher.integrations.chroma.common import (
     EmbeddingModelMismatchBehavior,
     build_embedding_function,
 )
-from tech_market_researcher.integrations.chroma.errors import CollectionGoneError, CollectionMigrationInProgressError
+from tech_market_researcher.integrations.chroma.errors import (
+    CollectionGoneError,
+    CollectionMigrationAbortedError,
+    CollectionMigrationInProgressError,
+    EmbeddingsModelMismatchError,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -236,7 +241,9 @@ async def _copy_records(source: AsyncCollection, temp: AsyncCollection, name: st
         logger.warning("Collection '%s' changed during the migration copy; re-copying", name)
         copied = await _reembed_into(source, temp)
         if copied != before or await source.count() != before or await temp.count() != copied:
-            raise RuntimeError(f"collection '{name}' kept changing during migration; retry the migration")
+            raise CollectionMigrationAbortedError(
+                f"collection '{name}' kept changing during migration; retry the migration"
+            )
 
 
 async def _strip_migration_metadata(client: AsyncClientAPI, name: str) -> None:
@@ -279,7 +286,9 @@ async def _swap_collections(
         # live collection, abort before touching the name.
         current = await get_collection_by_id(client, live.id)
         if current is None or current.name != name:
-            raise RuntimeError(f"collection '{name}' was modified by a concurrent migration; aborting")
+            raise CollectionMigrationAbortedError(
+                f"collection '{name}' was modified by a concurrent migration; aborting"
+            )
         # Park the old collection (instead of deleting it) so a crash mid-swap loses nothing.
         await current.modify(name=_migration_source_name(name))
         # The name is free between parking and the rename below; a concurrent
@@ -318,11 +327,11 @@ async def migrate_if_needed(  # pylint: disable=too-many-arguments,too-many-posi
     if existing_model != embeddings_model.qualified_model_name or status is CollectionStatus.PENDING_REPAIR:
         if mismatch_behavior is not EmbeddingModelMismatchBehavior.MIGRATE:
             if existing_model != embeddings_model.qualified_model_name:
-                raise ValueError(
+                raise EmbeddingsModelMismatchError(
                     f"collection '{name}' was created with embeddings model {existing_model!r}, "
                     f"but {embeddings_model.qualified_model_name!r} was requested"
                 )
-            raise ValueError(
+            raise EmbeddingsModelMismatchError(
                 f"collection '{name}' has leftovers from a crashed embedding migration; "
                 "re-run with the migrate behavior to repair it"
             )

@@ -17,6 +17,7 @@ from tech_market_researcher.core.configuration import (
     PostgresCheckpointerConfig,
 )
 from tech_market_researcher.core.constants import POSTGRES_SCHEMA_NAME_PATTERN
+from tech_market_researcher.core.errors import ConfigurationError
 
 
 class CloseableCheckpointerWrapper:  # pylint: disable=too-few-public-methods
@@ -62,7 +63,7 @@ async def _create_postgres_saver(config: PostgresCheckpointerConfig) -> Closeabl
     search_path pointing at it, so the checkpointer's unqualified table names resolve there.
     """
     if not POSTGRES_SCHEMA_NAME_PATTERN.match(config.schema_name):
-        raise ValueError(f"Invalid schema name '{config.schema_name}'.")
+        raise ConfigurationError(f"Invalid schema name '{config.schema_name}'.")
     connection_info = _build_postgres_connection_info(config)
     async with await AsyncConnection.connect(connection_info) as conn:
         await conn.execute(f'CREATE SCHEMA IF NOT EXISTS "{config.schema_name}"')

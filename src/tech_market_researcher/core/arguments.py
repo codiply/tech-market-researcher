@@ -13,6 +13,7 @@ from tech_market_researcher.core.constants import (
     DEFAULT_TIME_ZONE,
     DEFAULT_USER_ID,
 )
+from tech_market_researcher.core.errors import ConfigurationError
 
 
 class BaseCommandLineArguments(ABC, BasePydanticModel):
@@ -34,7 +35,7 @@ class ExtraMixinsCommandLineArguments(BaseCommandLineArguments):
     def _check_no_duplicate_extra_mixins(cls, value: list[str]) -> list[str]:
         duplicates = find_duplicates(value)
         if duplicates:
-            raise ValueError(f"Extra mixins must not contain duplicates: {', '.join(duplicates)}.")
+            raise ConfigurationError(f"Extra mixins must not contain duplicates: {', '.join(duplicates)}.")
         return value
 
     @classmethod

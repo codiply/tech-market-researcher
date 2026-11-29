@@ -13,3 +13,11 @@ class CollectionMigrationInProgressError(ChromaIntegrationError):
 
 class CollectionGoneError(ChromaIntegrationError):
     """Raised when a collection no longer exists on the server (e.g. it was removed during a migration)."""
+
+
+class CollectionMigrationAbortedError(ChromaIntegrationError):
+    """Raised when a migration aborts because the collection was concurrently modified or kept changing."""
+
+
+class EmbeddingsModelMismatchError(ChromaIntegrationError):
+    """Raised when the collection's embeddings model does not match the requested one, or a repair is required."""

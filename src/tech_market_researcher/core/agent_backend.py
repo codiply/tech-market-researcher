@@ -21,6 +21,7 @@ from tech_market_researcher.core.configuration import (
     SandboxBackendConfig,
 )
 from tech_market_researcher.core.constants import AGENT_BACKEND_MAX_FILE_SIZE_MB
+from tech_market_researcher.core.errors import AgentBackendError
 
 logger = logging.getLogger(__name__)
 
@@ -35,10 +36,10 @@ def delete_backend_path(backend: BackendProtocol, path: str) -> None:
         result = backend.delete(path)
     except NotImplementedError as exc:
         msg = f"backend {type(backend).__name__} does not support delete; an agent backend must support deletion"
-        raise NotImplementedError(msg) from exc
+        raise AgentBackendError(msg) from exc
     if result.error and "not found" not in result.error.lower():
         msg = f"failed to delete {path} in the backend: {result.error}"
-        raise ValueError(msg)
+        raise AgentBackendError(msg)
     if not result.error:
         logger.info("Removed backend path %s", path)
 
@@ -83,7 +84,7 @@ class K8sSandbox(KubernetesSandbox):
 
 
 def _disabled_raw_upload_files(self: RawK8sBackend, files: list[tuple[str, bytes]]) -> list[FileUploadResponse]:
-    raise RuntimeError(
+    raise AgentBackendError(
         "kubernetes raw upload disabled: known stdin EOF bug in the installed langchain-kubernetes version"
     )
 

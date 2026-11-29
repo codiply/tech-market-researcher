@@ -15,6 +15,7 @@ from tech_market_researcher.core.constants import (
     DEBUG_TOOL_DEFINITIONS_FOLDER,
     TOOL_DEFINITIONS_FILE_NAME,
 )
+from tech_market_researcher.core.errors import ToolDefinitionsDebugDumpError
 
 logger = logging.getLogger(__name__)
 
@@ -52,7 +53,7 @@ def dump_agent_tool_definitions(agent: CompiledStateGraph[Any, Any]) -> Path:
     tool_node = agent.nodes[TOOLS_NODE_NAME].bound
     if not hasattr(tool_node, "tools_by_name"):
         msg = f"agent node '{TOOLS_NODE_NAME}' is not a tool node; cannot dump the tool definitions"
-        raise RuntimeError(msg)
+        raise ToolDefinitionsDebugDumpError(msg)
     tools = sorted(tool_node.tools_by_name.values(), key=lambda tool: tool.name)
     out_path = BASE_DEBUG_DIR_PATH / DEBUG_AGENT_FOLDER / DEBUG_TOOL_DEFINITIONS_FOLDER / TOOL_DEFINITIONS_FILE_NAME
     out_path.parent.mkdir(parents=True, exist_ok=True)

@@ -18,6 +18,7 @@ from tavily import TavilyClient
 
 from tech_market_researcher.core.configuration import SearchProvider, SearchToolConfig
 from tech_market_researcher.core.environment import SEARXNG_URL
+from tech_market_researcher.core.errors import ConfigurationError
 
 SEARCH_TOOL_NAME = "web_search"
 SEARCH_MAX_RESULT_COUNT_DEFAULT = 5
@@ -82,7 +83,7 @@ def get_search_tool(search: SearchToolConfig) -> BaseTool:
     elif search.provider is SearchProvider.TAVILY:
         fetch = _fetch_tavily
     else:
-        raise ValueError(f"Unknown search provider: {search.provider}")
+        raise ConfigurationError(f"Unknown search provider: {search.provider}")
 
     def web_search(
         query: str,

@@ -11,13 +11,29 @@ from pathlib import Path
 from typing import Any, Generic, Self, TypeVar
 
 import yaml
-from pydantic import BaseModel, field_validator, model_validator
+from pydantic import BaseModel, ValidationError, field_validator, model_validator
 
 from tech_market_researcher.core.collection_utils import find_duplicates
 
 ConfigT = TypeVar("ConfigT", bound=BaseModel)
 
 logger = logging.getLogger(__name__)
+
+
+# This module is generic and shared by other mains, so it is deliberately self-contained: its
+# errors do not inherit from the project's BaseTechMarketResearcherError, which belongs to a
+# specific main. Callers may catch BaseConfigLoaderError and wrap it in their own error.
+class BaseConfigLoaderError(RuntimeError):
+    """Base class for every error raised by the config loader."""
+
+
+class ConfigInvalidError(BaseConfigLoaderError):
+    """Raised when a config file or its contents are invalid."""
+
+
+class ConfigFileNotFoundError(ConfigInvalidError):
+    """Raised when a config file or mixin file does not exist."""
+
 
 # Debug dump folder names, numbered in the order the layers are applied.
 MIXINS_FOLDER = "0_mixins"
@@ -86,7 +102,7 @@ def _construct_merge_directive(loader: yaml.SafeLoader, node: yaml.Node, operati
         tag = _scalar_resolver.resolve(yaml.ScalarNode, node.value, implicit)
         value = loader.yaml_constructors[tag](loader, node)
     else:
-        raise ValueError(f"Cannot apply a merge directive tag to {type(node).__name__} node.")
+        raise ConfigInvalidError(f"Cannot apply a merge directive tag to {type(node).__name__} node.")
     return MergeDirective(value, operation)
 
 
@@ -109,7 +125,7 @@ def _construct_delete(
 def _construct_override_if_present(loader: yaml.SafeLoader, node: yaml.Node) -> MergeDirective:
     """Construct a !override-if-present directive; the tagged value must be a mapping (a subtree)."""
     if not isinstance(node, yaml.MappingNode):
-        raise ValueError(
+        raise ConfigInvalidError(
             "!override-if-present can only tag a mapping (a subtree merged when the key is already present)."
         )
     loader.flatten_mapping(node)
@@ -178,7 +194,7 @@ class ConfigLoaderParams(BaseModel):
     @classmethod
     def _check_config_file_extension(cls, value: str) -> str:
         if value not in ("yaml", "yml"):
-            raise ValueError("config_file_extension must be 'yaml' or 'yml'.")
+            raise ConfigInvalidError("config_file_extension must be 'yaml' or 'yml'.")
         return value
 
     @model_validator(mode="after")
@@ -191,9 +207,11 @@ class ConfigLoaderParams(BaseModel):
                 or self.archive_dir_path.is_relative_to(self.debug_dir_path)
             )
         ):
-            raise ValueError("debug_dir_path and archive_dir_path must not be the same or nested within each other.")
+            raise ConfigInvalidError(
+                "debug_dir_path and archive_dir_path must not be the same or nested within each other."
+            )
         if self.archive_max_count is not None and self.archive_max_count < 1:
-            raise ValueError("archive_max_count must be a positive integer.")
+            raise ConfigInvalidError("archive_max_count must be a positive integer.")
         return self
 
 
@@ -270,7 +288,10 @@ def deep_merge(configs: list[dict[str, Any]], list_merge_behaviour: ListMergeBeh
 
 
 class ConfigLoader(Generic[ConfigT]):
-    """Loads a config into a pydantic model."""
+    """Loads a config into a pydantic model.
+
+    On failure, raises a subclass of `BaseConfigLoaderError`; callers may catch it and wrap it in their own error.
+    """
 
     def __init__(
         self,
@@ -294,14 +315,14 @@ class ConfigLoader(Generic[ConfigT]):
         if data is None:
             return {}
         if not isinstance(data, dict):
-            raise ValueError(f"Expected a mapping at the top level of {path}, got {type(data).__name__}.")
+            raise ConfigInvalidError(f"Expected a mapping at the top level of {path}, got {type(data).__name__}.")
         return data
 
     def _read_mixin(self, mixin_name: str, debug_dir: Path | None) -> dict[str, Any]:
         """Read a mixin by name from the mixins folder, dropping the mixins field."""
         path = self._base_path / self._params.mixins_folder_name / f"{mixin_name}.{self._params.config_file_extension}"
         if not path.exists():
-            raise FileNotFoundError(f"Mixin file not found: {path}")
+            raise ConfigFileNotFoundError(f"Mixin file not found: {path}")
         self._debug_copy_file_if_needed(debug_dir, f"{MIXINS_FOLDER}/{path.name}", path)
         mixin = self._read_yaml(path)
         mixin.pop(self._params.mixins_field, None)
@@ -326,7 +347,7 @@ class ConfigLoader(Generic[ConfigT]):
         mixin_names = extra_mixins or []
         duplicates = find_duplicates(mixin_names)
         if duplicates:
-            raise ValueError(f"Extra mixins must not contain duplicates: {', '.join(duplicates)}.")
+            raise ConfigInvalidError(f"Extra mixins must not contain duplicates: {', '.join(duplicates)}.")
         mixins = [self._read_mixin(mixin_name, debug_dir) for mixin_name in mixin_names]
         self._debug_dump_yaml_if_needed(debug_dir, EXTRA_MIXINS_LIST_FILENAME, mixin_names)
         if mixins:
@@ -459,7 +480,7 @@ class ConfigLoader(Generic[ConfigT]):
         if config_name is None:
             config_name = self._params.default_config_name
         if config_name == self._params.common_config_name:
-            raise ValueError(
+            raise ConfigInvalidError(
                 f"Cannot load '{config_name}': the common config is not a standalone config that can be loaded."
             )
         if self._params.debug_dir_path is None and self._params.archive_dir_path is None:
@@ -493,7 +514,7 @@ class ConfigLoader(Generic[ConfigT]):
         # Load the config named when calling this method
         named_path = self._base_path / f"{config_name}.{ext}"
         if not named_path.exists():
-            raise FileNotFoundError(f"Config file not found: {named_path}")
+            raise ConfigFileNotFoundError(f"Config file not found: {named_path}")
         config, mixins = self._load_layer(named_path, debug_dir)
         configs.extend([config, *mixins])
         # Load the local override config if it exists
@@ -510,4 +531,11 @@ class ConfigLoader(Generic[ConfigT]):
         merged_with_extra = deep_merge([merged, *extra_mixins_loaded], self._params.list_merge_behaviour)
         self._dump_merged_config_if_needed(config_name, merged_with_extra, FINAL_FOLDER, debug_dir)
 
-        return self._model_class.model_validate(_unwrap_merge_directives(merged_with_extra))
+        return self._build_model(merged_with_extra)
+
+    def _build_model(self, data: dict[str, Any]) -> ConfigT:
+        """Build the model from the final merged config, wrapping pydantic validation errors."""
+        try:
+            return self._model_class.model_validate(_unwrap_merge_directives(data))
+        except ValidationError as exc:
+            raise ConfigInvalidError(str(exc)) from exc

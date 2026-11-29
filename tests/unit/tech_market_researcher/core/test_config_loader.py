@@ -8,6 +8,8 @@ import yaml
 from pydantic import BaseModel, ConfigDict
 
 from tech_market_researcher.core.config_loader import (
+    ConfigFileNotFoundError,
+    ConfigInvalidError,
     ConfigLoader,
     ConfigLoaderParams,
     ConfigSafeLoader,
@@ -391,8 +393,8 @@ SCENARIOS: dict[str, Scenario] = {
             "4_final/dev.yaml": {"a": 1, "provider": "beta", "theme": "light"},
         },
     ),
-    "extra_mixins_duplicate": Scenario(error=ValueError, extra_mixins=["m", "m"]),
-    "extra_mixins_missing": Scenario(error=FileNotFoundError, extra_mixins=["missing"]),
+    "extra_mixins_duplicate": Scenario(error=ConfigInvalidError, extra_mixins=["m", "m"]),
+    "extra_mixins_missing": Scenario(error=ConfigFileNotFoundError, extra_mixins=["missing"]),
     "lists_replaced": Scenario(
         expected={"tags": ["c"]},
         expected_dump={
@@ -418,7 +420,7 @@ SCENARIOS: dict[str, Scenario] = {
             "extra_mixins_list.yaml": [],
         },
     ),
-    "missing_named_config": Scenario(error=FileNotFoundError),
+    "missing_named_config": Scenario(error=ConfigFileNotFoundError),
     "dict_section_overwrite": Scenario(
         expected={"search": {"provider": "beta", "retries": [1]}},
         expected_dump={
@@ -542,7 +544,7 @@ SCENARIOS: dict[str, Scenario] = {
             "extra_mixins_list.yaml": [],
         },
     ),
-    "override_if_present_scalar": Scenario(error=ValueError),
+    "override_if_present_scalar": Scenario(error=ConfigInvalidError),
     "mixins_all_levels": Scenario(
         expected={"app": "local-app", "search": {"provider": "gamma", "timeout": 30}},
         config_name="prd",
@@ -640,9 +642,9 @@ def test_constructor_parameters(tmp_path: Path, params: ConfigLoaderParams, file
 
 
 def test_custom_common_config_name_is_reserved(tmp_path: Path) -> None:
-    """Loading the (custom) common config by name raises ValueError."""
+    """Loading the (custom) common config by name raises ConfigInvalidError."""
     loader = ConfigLoader(SampleConfig, tmp_path, params=ConfigLoaderParams(common_config_name="shared"))
-    with pytest.raises(ValueError):
+    with pytest.raises(ConfigInvalidError):
         loader.load("shared")
 
 

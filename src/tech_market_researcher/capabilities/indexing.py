@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field, create_model, model_validator
 from tech_market_researcher.capabilities.chunking import get_token_encoder, split_text_into_chunks
 from tech_market_researcher.core.common import AgentRuntimeContext
 from tech_market_researcher.core.configuration import ModelConnectionDetails
+from tech_market_researcher.core.errors import ConfigurationError
 from tech_market_researcher.integrations.chroma.collection import (
     ChromaDocument,
     EmbeddingModelMismatchBehavior,
@@ -106,12 +107,12 @@ class IndexToolsParams(BaseModel):
     @model_validator(mode="after")
     def _validate_document_fetcher_fields(self) -> "IndexToolsParams":
         if self.document_fetcher is not None and not self.is_document_id_required:
-            raise ValueError("document_fetcher requires is_document_id_required to be true")
+            raise ConfigurationError("document_fetcher requires is_document_id_required to be true")
         if self.chunk_size_tokens is not None:
             if self.document_fetcher is None:
-                raise ValueError("chunk_size_tokens requires document_fetcher")
+                raise ConfigurationError("chunk_size_tokens requires document_fetcher")
             if not 0 <= self.chunk_overlap_tokens < self.chunk_size_tokens:
-                raise ValueError("chunk_overlap_tokens must be less than chunk_size_tokens")
+                raise ConfigurationError("chunk_overlap_tokens must be less than chunk_size_tokens")
         return self
 
     @model_validator(mode="after")
@@ -119,7 +120,7 @@ class IndexToolsParams(BaseModel):
         names = [p.name for p in self.metadata_parameters or []] + [m.name for m in self.metadata_mappers or []]
         duplicates = sorted({name for name in names if names.count(name) > 1})
         if duplicates:
-            raise ValueError(f"duplicate metadata field names: {duplicates}")
+            raise ConfigurationError(f"duplicate metadata field names: {duplicates}")
         return self
 
 

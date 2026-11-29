@@ -10,7 +10,7 @@ from typing import Literal
 from pydantic import Field, SecretStr, model_validator
 
 from tech_market_researcher.core.common import BasePydanticModel
-from tech_market_researcher.core.config_loader import ConfigLoader, ConfigLoaderParams
+from tech_market_researcher.core.config_loader import BaseConfigLoaderError, ConfigLoader, ConfigLoaderParams
 from tech_market_researcher.core.constants import (
     AGENT_BACKEND_ROOT_DIR,
     AGENT_DEFAULT_LOG_LEVEL,
@@ -28,6 +28,9 @@ from tech_market_researcher.core.constants import (
     DEFAULT_CONFIG_NAME,
 )
 from tech_market_researcher.core.environment import env_flag_is_true
+from tech_market_researcher.core.errors import ConfigurationError
+
+logger = logging.getLogger(__name__)
 
 CONFIG_DIR = Path("config") / "agent"
 # Loader-specific path under the debug config folder.
@@ -46,7 +49,7 @@ class ModelProviderConfig(BasePydanticModel):
     @model_validator(mode="after")
     def _check_base_url(self) -> "ModelProviderConfig":
         if (self.base_url is None) == (self.base_url_env_var_name is None):
-            raise ValueError("model provider requires exactly one of base_url or base_url_env_var_name")
+            raise ConfigurationError("model provider requires exactly one of base_url or base_url_env_var_name")
         return self
 
     @property
@@ -105,7 +108,7 @@ class ToolCapabilityConfig(BasePydanticModel):
     def _check_interpreter_requires_enabled(self) -> "ToolCapabilityConfig":
         if self.include_in_interpreter and not self.enabled:
             msg = "include_in_interpreter requires the capability to be enabled"
-            raise ValueError(msg)
+            raise ConfigurationError(msg)
         return self
 
 
@@ -147,10 +150,10 @@ class WebpageIndexerConfig(ToolCapabilityConfig):
     def _validate_enabled_fields(self) -> "WebpageIndexerConfig":
         if self.enabled and (self.collection_name is None or self.embeddings_model is None):
             msg = "webpage_indexer requires collection_name and embeddings_model when enabled"
-            raise ValueError(msg)
+            raise ConfigurationError(msg)
         if not 0 <= self.chunk_overlap_tokens < self.chunk_size_tokens:
             msg = "webpage_indexer chunk_overlap_tokens must be less than chunk_size_tokens"
-            raise ValueError(msg)
+            raise ConfigurationError(msg)
         return self
 
 
@@ -187,7 +190,7 @@ class CheckpointerConfig(BasePydanticModel):
     @model_validator(mode="after")
     def _check_postgres(self) -> "CheckpointerConfig":
         if self.backend is CheckpointerBackend.POSTGRES and self.postgres is None:
-            raise ValueError("the postgres section is required when the backend is postgres.")
+            raise ConfigurationError("the postgres section is required when the backend is postgres.")
         return self
 
 
@@ -202,7 +205,7 @@ class SkillBundleConfig(BasePydanticModel):
     def _check_names(self) -> "SkillBundleConfig":
         for label, value in (("bundle_name", self.bundle_name), ("version", self.version)):
             if not SKILL_BUNDLE_COMPONENT_PATTERN.fullmatch(value):
-                raise ValueError(
+                raise ConfigurationError(
                     f"skill bundle {label} must match {SKILL_BUNDLE_COMPONENT_PATTERN.pattern}, got '{value}'."
                 )
         return self
@@ -287,10 +290,10 @@ class AgentBackendConfig(BasePydanticModel):
             return data  # Not an enum value; the kind field's enum validation reports it below.
         if kind not in _AGENT_BACKEND_SECTIONS:
             msg = f"no section defined for backend kind {kind}"
-            raise NotImplementedError(msg)
+            raise ConfigurationError(msg)
         section = _AGENT_BACKEND_SECTIONS[kind]
         if section not in data:
-            raise ValueError(f"the {section} section must be defined when kind is {kind}.")
+            raise ConfigurationError(f"the {section} section must be defined when kind is {kind}.")
         return data
 
 
@@ -310,7 +313,7 @@ class SupervisorConfig(BasePydanticModel):
         for bundle in self.skill_bundles:
             if bundle.bundle_name in seen:
                 msg = f"skill bundle '{bundle.bundle_name}' is defined more than once"
-                raise ValueError(msg)
+                raise ConfigurationError(msg)
             seen.add(bundle.bundle_name)
         return self
 
@@ -324,7 +327,7 @@ class MlflowObservabilityConfig(BasePydanticModel):
     @model_validator(mode="after")
     def _check_experiment_name(self) -> "MlflowObservabilityConfig":
         if self.enabled and not self.experiment_name:
-            raise ValueError("experiment_name is required when enabled is true.")
+            raise ConfigurationError("experiment_name is required when enabled is true.")
         return self
 
 
@@ -337,7 +340,7 @@ class PhoenixObservabilityConfig(BasePydanticModel):
     @model_validator(mode="after")
     def _check_project_name(self) -> "PhoenixObservabilityConfig":
         if self.enabled and not self.project_name:
-            raise ValueError("project_name is required when enabled is true.")
+            raise ConfigurationError("project_name is required when enabled is true.")
         return self
 
 
@@ -399,7 +402,7 @@ class LoggingConfig(BasePydanticModel):
     def _check_level(self) -> "LoggingConfig":
         valid = sorted(logging.getLevelNamesMapping())
         if self.level.upper() not in logging.getLevelNamesMapping():
-            raise ValueError(f"level must be one of {valid}, got '{self.level}'.")
+            raise ConfigurationError(f"level must be one of {valid}, got '{self.level}'.")
         return self
 
     @model_validator(mode="after")
@@ -407,7 +410,7 @@ class LoggingConfig(BasePydanticModel):
         if self.rotation_when.upper() not in ("S", "M", "H", "D", "MIDNIGHT") and not re.fullmatch(
             r"W[0-6]", self.rotation_when.upper()
         ):
-            raise ValueError(
+            raise ConfigurationError(
                 f"rotation_when must be one of S, M, H, D, midnight, or W0-W6, got '{self.rotation_when}'."
             )
         return self
@@ -415,13 +418,13 @@ class LoggingConfig(BasePydanticModel):
     @model_validator(mode="after")
     def _check_rotation_backup_count(self) -> "LoggingConfig":
         if self.rotation_backup_count < 0:
-            raise ValueError(f"rotation_backup_count must be >= 0, got {self.rotation_backup_count}.")
+            raise ConfigurationError(f"rotation_backup_count must be >= 0, got {self.rotation_backup_count}.")
         return self
 
     @model_validator(mode="after")
     def _check_rotation_max_size_mb(self) -> "LoggingConfig":
         if self.rotation_max_size_mb <= 0:
-            raise ValueError(f"rotation_max_size_mb must be > 0, got {self.rotation_max_size_mb}.")
+            raise ConfigurationError(f"rotation_max_size_mb must be > 0, got {self.rotation_max_size_mb}.")
         return self
 
 
@@ -432,7 +435,7 @@ def resolve_model_connection_details(
     provider = model_providers.get(model.provider)
     if provider is None:
         available = ", ".join(sorted(model_providers))
-        raise ValueError(f"Unknown model provider '{model.provider}'. Available: {available}.")
+        raise ConfigurationError(f"Unknown model provider '{model.provider}'. Available: {available}.")
     return ModelConnectionDetails(
         model_name=model.name,
         provider=model.provider,
@@ -490,4 +493,8 @@ def get_config_loader() -> ConfigLoader:
 
 def load_config(name: str, extra_mixins: list[str] | None = None) -> ApplicationConfig:
     """Load the agent config at config/agent/<name>.yaml, applying the extra mixins on top of it."""
-    return get_config_loader().load(name, extra_mixins=extra_mixins)
+    try:
+        return get_config_loader().load(name, extra_mixins=extra_mixins)
+    except BaseConfigLoaderError as exc:
+        logger.error("Failed to load config '%s'", name)
+        raise ConfigurationError(str(exc)) from exc
