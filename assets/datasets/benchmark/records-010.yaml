@@ -1,0 +1,17 @@
+- input:
+    messages:
+    - role: user
+      content: >-
+        Using the JavaScript interpreter, compute the sum of all the positive integers
+        below one million that are multiples of 3 or 5. In your response, give me only
+        the number and nothing else.
+  expected_response: "233333166668"
+  expected_tool_calls:
+  - name: eval
+    arguments:
+      code: >-
+        Array.from({ length: 999999 }, (_, i) => i + 1)
+          .filter((n) => n % 3 === 0 || n % 5 === 0)
+          .reduce((a, b) => a + b, 0);
+  tags:
+    capability_under_test: eval

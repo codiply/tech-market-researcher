@@ -1,0 +1,18 @@
+- input:
+    messages:
+    - role: user
+      content: >-
+        Research the current trends in the UK IT job market: which skills and
+        technologies are most in demand, what salary levels are associated with them,
+        and how the permanent and contract markets compare. Cite your sources.
+  guidelines:
+  - The response must be based on research performed by the it-jobs-watch-researcher
+    subagent against ITJobWatch, not on prior knowledge of the UK IT job market.
+  - The response must cover both permanent and contract roles.
+  - The response must cite the source URLs that were read.
+  expected_tool_calls:
+  - name: task
+    arguments:
+      subagent_type: it-jobs-watch-researcher
+  tags:
+    capability_under_test: task
