@@ -1,4 +1,7 @@
-"""Config models. All classes here are named XxxConfig."""
+"""Config models. All classes here are named XxxConfig.
+
+Keep the config examples in documentation/configuration.md in sync with any changes to these models.
+"""
 
 import logging
 import os

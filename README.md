@@ -4,7 +4,7 @@
 
 ## Design
 
-See [design.md](documentation/design.md) for the design and architecture diagrams, and [models.md](documentation/models.md) for the models exposed through the AI Gateway.
+See [design.md](documentation/design.md) for the design and architecture diagrams, [configuration.md](documentation/configuration.md) for agent config examples, and [models.md](documentation/models.md) for the models exposed through the AI Gateway.
 
 ## Start
 
@@ -43,44 +43,7 @@ uv run agent_cli
 
 Starts an interactive chat REPL against the MLflow AI Gateway configured in `.env`. Flags: `--config-name` (name of the config to load; its file `<name>.yaml` is read, default `base`), `--extra-mixin` (alias `--x-mx`; mixin from `config/agent/mixins/` applied on top of the loaded config, repeatable in order, e.g. `--x-mx bedrock-nova-lite`), `--user-id`, `--session-id`, and `--time-zone` (user IANA time zone used by tools that report times, e.g. `Europe/Madrid`).
 
-### Sandbox backend (Kubernetes)
-
-By default, the agent's filesystem tools are backed by an on-disk directory. Selecting the sandbox backend in the agent config instead runs the agent's file operations — and shell commands, which only the sandbox backend exposes — inside a Kubernetes pod:
-
-```yaml
-supervisor:
-  backend:
-    kind: sandbox
-    sandbox:
-      namespace: default
-      image: python:3.12-slim
-```
-
-**No manual setup is needed on the cluster**: the sandbox runs in raw mode, creating and managing its pod directly through the Kubernetes API with the active `kubectl` kubeconfig. No manifests, controllers, or CRDs are installed on the cluster — the only requirement is a running cluster that `kubectl` can reach (minikube). `./stack.sh up` starts minikube if it is not running, and `./stack.sh down` stops it (both are no-ops when minikube is not installed). Each pod comes with a deny-all NetworkPolicy, and both the pod and the policy are deleted automatically when the agent shuts down, so nothing lingers on the cluster.
-
-### Subagents
-
-The supervisor can delegate work to subagents, configured under `supervisor.subagents`. A subagent runs its own system prompt in an isolated context with a small, focused set of capability tools, and returns only its final result to the supervisor — its intermediate tool output stays out of the main conversation:
-
-```yaml
-supervisor:
-  subagents:
-    - name: it-jobs-watch-researcher
-      description: >
-        Researches trends in the UK IT job market on ITJobWatch, covering both permanent
-        and contract roles, and reports the most in-demand skills together with their
-        salary levels.
-      system_prompt: |-
-        You are an IT jobs market researcher. Your source is ITJobWatch (...)
-        Use fetch_page to read the permanent and contract job adverts tables, paging
-        deeper via the `page` query parameter. Summarise the market trends, including the
-        most in-demand skills and their salary levels...
-      tools: [fetch_page]  # capability tool names, max 5 per subagent
-```
-
-An example subagent ships in the config: the `subagent-it-jobs-watch-researcher` mixin in `config/agent/mixins/` appends an `it-jobs-watch-researcher` subagent, which researches UK IT job market trends on ITJobWatch (permanent and contract roles). Enable it by adding its name to a `_mixins` list, or pass it at runtime with `--extra-mixin`.
-
-Tool names must exist in the capability toolset of the running config (check the tool-definitions debug dump), so a tool whose capability is disabled fails the agent build.
+Config examples (sandbox backend, subagents) are in [configuration.md](documentation/configuration.md).
 
 ### Gradio App
 
