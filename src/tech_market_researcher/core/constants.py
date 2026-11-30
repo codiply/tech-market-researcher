@@ -32,6 +32,11 @@ AGENT_DEFAULT_LOG_ROTATION_MAX_SIZE_MB = 10.0
 AGENT_LOG_FILE_NAME = "agent.log"
 # Maximum size of a single file the agent can read, in megabytes.
 AGENT_BACKEND_MAX_FILE_SIZE_MB = 10
+# Maximum number of tools a single subagent may be configured with. deepagents itself imposes no
+# cap (it only advises keeping subagent tool sets minimal), so this is our own convention: subagents
+# are meant to be focused workers, and a subagent that needs many tools is probably doing the
+# supervisor's job.
+AGENT_SUBAGENT_MAX_TOOLS = 5
 # On-disk directory holding skill bundles, laid out as <bundle>/<version>/<skill>.
 SKILL_BUNDLES_DIR = Path("assets") / "skill-bundles"
 # Directory under the agent's backend root where enabled skill bundles are materialized.

@@ -9,6 +9,7 @@ from typing import Literal
 
 from pydantic import Field, SecretStr, model_validator
 
+from tech_market_researcher.core.collection_utils import find_duplicates
 from tech_market_researcher.core.common import BasePydanticModel
 from tech_market_researcher.core.config_loader import BaseConfigLoaderError, ConfigLoader, ConfigLoaderParams
 from tech_market_researcher.core.constants import (
@@ -18,6 +19,7 @@ from tech_market_researcher.core.constants import (
     AGENT_DEFAULT_LOG_ROTATION_MAX_SIZE_MB,
     AGENT_DEFAULT_LOG_ROTATION_WHEN,
     AGENT_DEFAULT_LOGS_DIR,
+    AGENT_SUBAGENT_MAX_TOOLS,
     ARCHIVE_RENDERED_CONFIGS_ENV_VAR,
     BASE_DEBUG_DIR_PATH,
     DEBUG_CONFIG_ARCHIVE_FOLDER,
@@ -297,6 +299,36 @@ class AgentBackendConfig(BasePydanticModel):
         return data
 
 
+class SubagentConfig(BasePydanticModel):
+    """One specialized subagent the supervisor can delegate to via the task tool.
+
+    Subagents are focused workers: each runs its own system prompt and a small, capped set of
+    tools in an isolated context, and returns only its final result to the supervisor, keeping
+    its intermediate tool output out of the main conversation.
+    """
+
+    name: str
+    # What this subagent does, in action-oriented terms; the supervisor uses it to decide when to delegate.
+    description: str
+    # Full instructions for the subagent; it does not inherit the supervisor's system prompt.
+    system_prompt: str
+    # Capability tool names (see the tool-definitions debug dump) the subagent may use.
+    tools: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _check_tools(self) -> "SubagentConfig":
+        if len(self.tools) > AGENT_SUBAGENT_MAX_TOOLS:
+            msg = (
+                f"subagent '{self.name}' has {len(self.tools)} tools; "
+                f"at most {AGENT_SUBAGENT_MAX_TOOLS} are allowed per subagent"
+            )
+            raise ConfigurationError(msg)
+        if duplicates := find_duplicates(self.tools):
+            msg = f"subagent '{self.name}' lists the same tool(s) more than once: {duplicates}"
+            raise ConfigurationError(msg)
+        return self
+
+
 class SupervisorConfig(BasePydanticModel):
     """Supervisor agent settings."""
 
@@ -305,16 +337,21 @@ class SupervisorConfig(BasePydanticModel):
     checkpointer: CheckpointerConfig = Field(default_factory=CheckpointerConfig)
     backend: AgentBackendConfig = Field(default_factory=AgentBackendConfig)
     skill_bundles: list[SkillBundleConfig] = Field(default_factory=list)
+    subagents: list[SubagentConfig] = Field(default_factory=list)
     capabilities: CapabilitiesConfig
 
     @model_validator(mode="after")
     def _check_skill_bundles(self) -> "SupervisorConfig":
-        seen: set[str] = set()
-        for bundle in self.skill_bundles:
-            if bundle.bundle_name in seen:
-                msg = f"skill bundle '{bundle.bundle_name}' is defined more than once"
-                raise ConfigurationError(msg)
-            seen.add(bundle.bundle_name)
+        if duplicates := find_duplicates([bundle.bundle_name for bundle in self.skill_bundles]):
+            msg = f"skill bundle(s) are defined more than once: {duplicates}"
+            raise ConfigurationError(msg)
+        return self
+
+    @model_validator(mode="after")
+    def _check_subagents(self) -> "SupervisorConfig":
+        if duplicates := find_duplicates([subagent.name for subagent in self.subagents]):
+            msg = f"subagent(s) are defined more than once: {duplicates}"
+            raise ConfigurationError(msg)
         return self
 
 

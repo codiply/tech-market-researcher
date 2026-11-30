@@ -1,9 +1,11 @@
 """Builders that turn the capabilities config into agent tools and middlewares."""
 
 import logging
+from collections.abc import Sequence
 from datetime import datetime, timezone
 from typing import Any
 
+from deepagents import SubAgent
 from langchain.agents.middleware import TodoListMiddleware
 from langchain.agents.middleware.todo import write_todos
 from langchain.agents.middleware.types import AgentMiddleware
@@ -28,6 +30,7 @@ from tech_market_researcher.core.common import BasePydanticModel
 from tech_market_researcher.core.configuration import (
     ApplicationConfig,
     CapabilitiesConfig,
+    SubagentConfig,
     TodoListConfig,
     ToolCapabilityConfig,
     WebpageIndexerConfig,
@@ -109,6 +112,39 @@ def build_middleware_list(
     ptc: list[str | BaseTool] | None = list(interpreter_tool_names) or None
     middlewares.append(CodeInterpreterMiddleware(ptc=ptc))
     return middlewares
+
+
+def build_subagents(
+    subagent_configs: Sequence[SubagentConfig],
+    capability_toolset: CapabilityToolset,
+) -> list[SubAgent]:
+    """Build the deepagents subagent specs from the supervisor's subagents config.
+
+    Each subagent's configured tool names are resolved against the capability toolset, so an
+    unknown or disabled tool name fails the agent build.
+    """
+    tools_by_name = {tool.name: tool for capability in capability_toolset.tools for tool in capability.tools}
+    subagents: list[SubAgent] = []
+    for subagent in subagent_configs:
+        tools: list[BaseTool] = []
+        for tool_name in subagent.tools:
+            if tool_name not in tools_by_name:
+                msg = (
+                    f"subagent '{subagent.name}' references tool '{tool_name}', which is not in "
+                    "the capability toolset; check the tool name and that its capability is enabled"
+                )
+                raise ConfigurationError(msg)
+            tools.append(tools_by_name[tool_name])
+        subagents.append(
+            {
+                "name": subagent.name,
+                "description": subagent.description,
+                "system_prompt": subagent.system_prompt,
+                "tools": tools,
+            }
+        )
+        logger.info("Configured subagent '%s' with tools: %s", subagent.name, [tool.name for tool in tools] or "none")
+    return subagents
 
 
 WEBPAGE_INDEX_TOOL_NAME_PREFIX = "webpage"

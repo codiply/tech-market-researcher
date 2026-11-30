@@ -12,7 +12,11 @@ from langchain_openai import ChatOpenAI
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph.state import CompiledStateGraph
 
-from tech_market_researcher.capabilities.builders import build_middleware_list, build_tool_list
+from tech_market_researcher.capabilities.builders import (
+    build_middleware_list,
+    build_subagents,
+    build_tool_list,
+)
 from tech_market_researcher.core.agent_backend import build_agent_backend
 from tech_market_researcher.core.arguments import AgentCommandLineArguments
 from tech_market_researcher.core.checkpointing import get_checkpointer
@@ -172,6 +176,7 @@ async def create_agent(
             system_prompt=config.supervisor.system_prompt,
             tools=capability_toolset.flattened_tools(),
             middleware=build_middleware_list(capabilities, capability_toolset),
+            subagents=build_subagents(config.supervisor.subagents, capability_toolset) or None,
             context_schema=AgentRuntimeContext,
             checkpointer=checkpointer,
             skills=skills or None,

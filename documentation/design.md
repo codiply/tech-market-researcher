@@ -29,6 +29,7 @@ The diagram is a high-level overview; each area is detailed in a subdiagram belo
 flowchart LR
     subgraph host["Host (Ubuntu VM)"]
         main["supervisor agent"]
+        subagents["subagents<br/>(configured)"]
         agent_fs[".storage/agent/backend<br/>Agent file storage (on-disk)"]
         minikube["minikube<br/>Kubernetes cluster (sandbox pods)"]
     end
@@ -41,6 +42,8 @@ flowchart LR
     ec2["EC2 inference server (vLLM)"]
 
     main -->|LLM requests| gateway
+    main -->|task tool| subagents
+    subagents -->|LLM requests| gateway
     gateway -->|local model| macbook
     gateway -->|cloud model| aws
     gateway -->|ec2 model| ec2
@@ -51,7 +54,8 @@ flowchart LR
     main -->|backend: sandbox pod| minikube
 ```
 
-- **Agent** — an agent built on [LangChain](https://www.langchain.com) [deepagents](https://github.com/langchain-ai/deepagents) framework (currently just the main/supervisor agent), run interactively from the CLI or from a web UI (a [Gradio](https://gradio.app) app or a [Textual](https://github.com/Textualize/textual) app; see Developer Setup).
+- **Agent** — an agent built on [LangChain](https://www.langchain.com) [deepagents](https://github.com/langchain-ai/deepagents) framework (a main/supervisor agent, optionally with configured subagents), run interactively from the CLI or from a web UI (a [Gradio](https://gradio.app) app or a [Textual](https://github.com/Textualize/textual) app; see Developer Setup).
+  - The supervisor can delegate work to subagents via the `task` tool: each subagent (configured under `supervisor.subagents`) runs its own system prompt in an isolated context with a focused set of capability tools (capped at 5), shares the supervisor's model, and returns only its final result, keeping its intermediate tool output out of the main conversation. The `subagent-it-jobs-watch-researcher` config mixin provides an example subagent (an ITJobWatch job market researcher).
   - The conversation state is checkpointed by the LangGraph checkpointer, selected in the agent config: in-memory (per process) or Postgres, stored in a dedicated schema of the agent database so the conversation persists across UI restarts.
   - The backend for the agent's filesystem tools is selected in the agent config:
     - On-disk (default) — a dedicated directory in virtual mode, so the agent's file operations are confined to its own storage area (with a cap on the size of individual files it can read).

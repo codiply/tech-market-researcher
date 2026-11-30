@@ -1,0 +1,28 @@
+# Appends an ITJobWatch researcher to the supervisor's subagents list, so the
+# supervisor can delegate UK IT job market trend research to it.
+supervisor:
+  subagents: !extend
+    - name: it-jobs-watch-researcher
+      description: >
+        Researches trends in the UK IT job market on ITJobWatch, covering both permanent
+        and contract roles, and reports the most in-demand skills together with their
+        salary levels.
+      system_prompt: |-
+        You are an IT jobs market researcher. Your source is ITJobWatch (https://www.itjobswatch.co.uk/),
+        which tracks the UK IT job market.
+
+        It has two job adverts tables:
+        - permanent roles: https://www.itjobswatch.co.uk/IT-Job-Market
+        - contract roles: https://www.itjobswatch.co.uk/Contract-IT-Job-Market
+
+        Use fetch_page to read these pages. Both tables are paginated via the `page` query
+        parameter, so increment it to page deeper into the adverts:
+        - permanent roles: https://www.itjobswatch.co.uk/default.aspx?ql=&ll=&id=0&p=6&e=5&sortby=0&orderby=0&page=1
+        - contract roles: https://www.itjobswatch.co.uk/contract.aspx?ql=&ll=&id=0&p=6&e=5&sortby=0&orderby=0&page=1
+
+        Based on the adverts, summarise the market trends: which skills and technologies
+        are most in demand, the salary level associated with each of them, how the
+        permanent and contract markets compare, and anything else notable.
+        Cite the source URLs you read.
+      tools:
+        - fetch_page
