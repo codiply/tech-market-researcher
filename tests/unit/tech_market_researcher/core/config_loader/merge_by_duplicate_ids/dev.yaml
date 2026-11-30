@@ -1,0 +1,3 @@
+users: !merge_by:name
+  - name: alice
+  - name: alice

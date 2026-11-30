@@ -1,0 +1,5 @@
+users: !merge_by:name
+  - name: alice
+    plan: pro
+  - name: carol
+    plan: pro

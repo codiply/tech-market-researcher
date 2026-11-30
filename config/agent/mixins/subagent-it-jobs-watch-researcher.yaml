@@ -1,7 +1,7 @@
 # Appends an ITJobWatch researcher to the supervisor's subagents list, so the
 # supervisor can delegate UK IT job market trend research to it.
 supervisor:
-  subagents: !extend
+  subagents: !merge_by:name
     - name: it-jobs-watch-researcher
       description: >
         Researches trends in the UK IT job market on ITJobWatch, covering both permanent

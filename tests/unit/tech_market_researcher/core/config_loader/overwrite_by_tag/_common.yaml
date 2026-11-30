@@ -1,0 +1,5 @@
+users:
+  - name: alice
+    plan: free
+  - name: bob
+    plan: free

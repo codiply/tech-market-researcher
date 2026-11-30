@@ -37,6 +37,6 @@ supervisor:
       tools: [fetch_page]  # capability tool names, max 5 per subagent
 ```
 
-An example subagent ships in the config: the `subagent-it-jobs-watch-researcher` mixin in `config/agent/mixins/` appends an `it-jobs-watch-researcher` subagent, which researches UK IT job market trends on ITJobWatch (permanent and contract roles). Enable it by adding its name to a `_mixins` list, or pass it at runtime with `--extra-mixin`.
+An example subagent ships in the config: the `subagent-it-jobs-watch-researcher` mixin in `config/agent/mixins/` appends an `it-jobs-watch-researcher` subagent, which researches UK IT job market trends on ITJobWatch (permanent and contract roles). It is enabled by default in the common agent config; other configs can add it to their `_mixins` list, or pass it at runtime with `--extra-mixin`.
 
 Tool names must exist in the capability toolset of the running config (check the tool-definitions debug dump), so a tool whose capability is disabled fails the agent build.

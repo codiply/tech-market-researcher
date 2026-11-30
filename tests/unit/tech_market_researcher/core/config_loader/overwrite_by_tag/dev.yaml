@@ -1,0 +1,6 @@
+users: !overwrite_by:name
+  - name: alice
+    plan: enterprise
+    region: eu
+  - name: dave
+    plan: free

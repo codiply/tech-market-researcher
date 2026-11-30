@@ -59,51 +59,63 @@ class MergeOperation(str, Enum):
     EXTEND = "extend"
     DELETE = "delete"
     OVERRIDE_IF_PRESENT = "override-if-present"
+    MERGE_BY = "merge_by"
+    OVERWRITE_BY = "overwrite_by"
 
 
 class MergeDirective:
     """A config value wrapped by a merge directive YAML tag
-    (``!overwrite``, ``!extend``, ``!delete`` or ``!override-if-present``).
+    (``!overwrite``, ``!extend``, ``!delete``, ``!override-if-present``, ``!merge_by:<field>``
+    or ``!overwrite_by:<field>``).
 
     The directive only affects how the value is combined with the previous config layer in
     deep_merge, overriding the loader's list merge behaviour for that node (a !delete directive
     removes the key entirely; a !override-if-present directive merges the subtree only when the
     key is already set by a lower layer, and is skipped otherwise); it is unwrapped or dropped
-    before validation, so it never reaches the model.
+    before validation, so it never reaches the model. The id field named by a !merge_by or
+    !overwrite_by directive identifies list items to merge or replace by.
     """
 
-    __slots__ = ("value", "operation")
+    __slots__ = ("value", "operation", "id_field")
 
-    def __init__(self, value: Any, operation: MergeOperation) -> None:
+    def __init__(self, value: Any, operation: MergeOperation, id_field: str | None = None) -> None:
         self.value = value
         self.operation = operation
+        self.id_field = id_field
 
     def __eq__(self, other: object) -> bool:
-        return isinstance(other, MergeDirective) and self.value == other.value and self.operation == other.operation
+        return (
+            isinstance(other, MergeDirective)
+            and self.value == other.value
+            and self.operation == other.operation
+            and self.id_field == other.id_field
+        )
 
     def __repr__(self) -> str:
-        return f"MergeDirective({self.operation.value!r}, {self.value!r})"
+        return f"MergeDirective({self.operation.value!r}, {self.value!r}, id_field={self.id_field!r})"
 
 
 # Module-level resolver used to determine the underlying type of scalars wrapped in a merge directive tag.
 _scalar_resolver = yaml.resolver.Resolver()
 
 
-def _construct_merge_directive(loader: yaml.SafeLoader, node: yaml.Node, operation: MergeOperation) -> MergeDirective:
+def _construct_directive_value(loader: yaml.SafeLoader, node: yaml.Node) -> Any:
     if isinstance(node, yaml.MappingNode):
         loader.flatten_mapping(node)
-        value: Any = loader.construct_mapping(node)
-    elif isinstance(node, yaml.SequenceNode):
-        value = loader.construct_sequence(node)
-    elif isinstance(node, yaml.ScalarNode):
+        return loader.construct_mapping(node)
+    if isinstance(node, yaml.SequenceNode):
+        return loader.construct_sequence(node)
+    if isinstance(node, yaml.ScalarNode):
         # implicit is PyYAML's (plain, non_plain) resolver-allowance tuple: a plain (unquoted) scalar may
         # use plain-implicit resolvers (int, bool, float, ...), while a quoted scalar always resolves as a string.
         implicit = (True, False) if node.style is None else (False, False)
         tag = _scalar_resolver.resolve(yaml.ScalarNode, node.value, implicit)
-        value = loader.yaml_constructors[tag](loader, node)
-    else:
-        raise ConfigInvalidError(f"Cannot apply a merge directive tag to {type(node).__name__} node.")
-    return MergeDirective(value, operation)
+        return loader.yaml_constructors[tag](loader, node)
+    raise ConfigInvalidError(f"Cannot apply a merge directive tag to {type(node).__name__} node.")
+
+
+def _construct_merge_directive(loader: yaml.SafeLoader, node: yaml.Node, operation: MergeOperation) -> MergeDirective:
+    return MergeDirective(_construct_directive_value(loader, node), operation)
 
 
 def _construct_overwrite(loader: yaml.SafeLoader, node: yaml.Node) -> MergeDirective:
@@ -112,6 +124,23 @@ def _construct_overwrite(loader: yaml.SafeLoader, node: yaml.Node) -> MergeDirec
 
 def _construct_extend(loader: yaml.SafeLoader, node: yaml.Node) -> MergeDirective:
     return _construct_merge_directive(loader, node, MergeOperation.EXTEND)
+
+
+def _construct_by_id_directive(
+    loader: yaml.SafeLoader, tag_suffix: str, node: yaml.Node, operation: MergeOperation
+) -> MergeDirective:
+    """Construct a !merge_by:<field> or !overwrite_by:<field> directive; tag_suffix is the id field name."""
+    if not tag_suffix:
+        raise ConfigInvalidError(f"!{operation.value} requires an id field name, e.g. !{operation.value}:name.")
+    return MergeDirective(_construct_directive_value(loader, node), operation, tag_suffix)
+
+
+def _construct_merge_by(loader: yaml.SafeLoader, tag_suffix: str, node: yaml.Node) -> MergeDirective:
+    return _construct_by_id_directive(loader, tag_suffix, node, MergeOperation.MERGE_BY)
+
+
+def _construct_overwrite_by(loader: yaml.SafeLoader, tag_suffix: str, node: yaml.Node) -> MergeDirective:
+    return _construct_by_id_directive(loader, tag_suffix, node, MergeOperation.OVERWRITE_BY)
 
 
 def _construct_delete(
@@ -133,15 +162,18 @@ def _construct_override_if_present(loader: yaml.SafeLoader, node: yaml.Node) -> 
 
 
 class ConfigSafeLoader(yaml.SafeLoader):  # pylint: disable=too-many-ancestors
-    """yaml.SafeLoader that additionally understands the !overwrite, !extend, !delete and
-    !override-if-present merge directive tags.
+    """yaml.SafeLoader that additionally understands the !overwrite, !extend, !delete, !override-if-present,
+    !merge_by:<field> and !overwrite_by:<field> merge directive tags.
 
     !overwrite forces the value to replace the existing value at merge time (instead of merging dicts
     or extending lists); !extend forces the value's list items to be appended to the existing list;
     !delete removes the key from the merged result entirely; !override-if-present merges the tagged
     subtree only when the key is already set by a lower layer, and skips it (without creating the
-    key) otherwise. !overwrite and !extend override the loader's configured list merge behaviour
-    for the tagged node only.
+    key) otherwise. !merge_by and !overwrite_by apply only to lists and combine the tagged list with
+    the existing list by the value of the named id field: !merge_by deep-merges each item onto the
+    earlier item with the same id, !overwrite_by replaces it wholesale; unmatched items are appended
+    either way, and a node that is not a list is an error. !overwrite
+    and !extend override the loader's configured list merge behaviour for the tagged node only.
     """
 
 
@@ -149,6 +181,8 @@ ConfigSafeLoader.add_constructor("!" + MergeOperation.OVERWRITE.value, _construc
 ConfigSafeLoader.add_constructor("!" + MergeOperation.EXTEND.value, _construct_extend)
 ConfigSafeLoader.add_constructor("!" + MergeOperation.DELETE.value, _construct_delete)
 ConfigSafeLoader.add_constructor("!" + MergeOperation.OVERRIDE_IF_PRESENT.value, _construct_override_if_present)
+ConfigSafeLoader.add_multi_constructor("!" + MergeOperation.MERGE_BY.value + ":", _construct_merge_by)
+ConfigSafeLoader.add_multi_constructor("!" + MergeOperation.OVERWRITE_BY.value + ":", _construct_overwrite_by)
 
 
 def _represent_merge_directive(dumper: yaml.SafeDumper, directive: MergeDirective) -> yaml.Node:
@@ -224,11 +258,86 @@ class _DirectiveResolution(str, Enum):
     MERGE = "merge"  # merge the unwrapped value using the default rules
 
 
-def _apply_directive(existing: Any, directive: MergeDirective) -> tuple[_DirectiveResolution, Any]:
+def _list_item_ids(items: Any, id_field: str, operation: MergeOperation, where: str) -> list[Any]:
+    """Validate the items of a list merged by id and return their id values, raising on missing fields or duplicates."""
+    if not isinstance(items, list):
+        raise ConfigInvalidError(
+            f"!{operation.value} can only be applied to lists; {where} is a {type(items).__name__}."
+        )
+    ids: list[Any] = []
+    for item in items:
+        if not isinstance(item, dict) or id_field not in item:
+            raise ConfigInvalidError(
+                f"!{operation.value} list items in {where} must be mappings with an '{id_field}' field."
+            )
+        ids.append(item[id_field])
+    duplicates = find_duplicates(ids)
+    if duplicates:
+        raise ConfigInvalidError(f"duplicate id(s) for '{id_field}' in {where}: {duplicates}.")
+    return ids
+
+
+def _merge_lists_by_id(
+    existing: Any, incoming: Any, id_field: str, operation: MergeOperation, list_merge_behaviour: ListMergeBehaviour
+) -> list[Any]:
+    """Combine two lists by id field, keeping the earlier list's order: matched items are replaced
+    wholesale (!overwrite_by) or deep-merged onto the earlier item (!merge_by); items with no match
+    in the earlier list are appended."""
+    existing_ids = _list_item_ids(existing, id_field, operation, "the earlier layer")
+    incoming_ids = _list_item_ids(incoming, id_field, operation, "the tagged value")
+    matched = set(existing_ids) & set(incoming_ids)
+    incoming_by_id = {item[id_field]: item for item in incoming}
+    merged_existing = [
+        (
+            incoming_by_id[item[id_field]]
+            if item[id_field] in matched and operation is MergeOperation.OVERWRITE_BY
+            else (
+                deep_merge([item, incoming_by_id[item[id_field]]], list_merge_behaviour)
+                if item[id_field] in matched
+                else item
+            )
+        )
+        for item in existing
+    ]
+    return merged_existing + [item for item in incoming if item[id_field] not in matched]
+
+
+def _apply_by_id_directive(
+    existing: Any, directive: MergeDirective, list_merge_behaviour: ListMergeBehaviour
+) -> tuple[_DirectiveResolution, Any]:
+    """Apply a !merge_by:<id> or !overwrite_by:<id> directive: combine the lists by the id field,
+    or simply set the value when no earlier layer set the key; errors when either value is not a
+    list."""
+    # !merge_by and !overwrite_by are always constructed with an id field.
+    id_field = directive.id_field
+    assert id_field is not None
+    if not isinstance(directive.value, list):
+        raise ConfigInvalidError(
+            f"!{directive.operation.value} can only be applied to lists; "
+            f"the tagged value is a {type(directive.value).__name__}."
+        )
+    if existing is not None and not isinstance(existing, list):
+        raise ConfigInvalidError(
+            f"!{directive.operation.value} can only be applied to lists; "
+            f"the earlier value is a {type(existing).__name__}."
+        )
+    if existing is None:
+        _list_item_ids(directive.value, id_field, directive.operation, "the tagged value")
+        return _DirectiveResolution.SET, directive.value
+    return _DirectiveResolution.SET, _merge_lists_by_id(
+        existing, directive.value, id_field, directive.operation, list_merge_behaviour
+    )
+
+
+def _apply_directive(
+    existing: Any, directive: MergeDirective, list_merge_behaviour: ListMergeBehaviour = ListMergeBehaviour.OVERWRITE
+) -> tuple[_DirectiveResolution, Any]:
     """Resolve a MergeDirective against the value set by an earlier layer.
 
     An !extend directive only extends when both the earlier value and the wrapped value are
-    lists; otherwise it falls back to the default merge rules.
+    lists; otherwise it falls back to the default merge rules. A !merge_by:<id> or !overwrite_by:<id>
+    directive applies only to lists: the tagged value must be a list, and so must the earlier value
+    when an earlier layer set one; when the key was never set, the value is simply set.
     """
     if directive.operation is MergeOperation.DELETE:
         return _DirectiveResolution.DELETE, None
@@ -238,6 +347,8 @@ def _apply_directive(existing: Any, directive: MergeDirective) -> tuple[_Directi
         and isinstance(directive.value, list)
     ):
         return _DirectiveResolution.SET, existing + directive.value
+    if directive.operation in (MergeOperation.MERGE_BY, MergeOperation.OVERWRITE_BY):
+        return _apply_by_id_directive(existing, directive, list_merge_behaviour)
     if directive.operation is MergeOperation.OVERWRITE:
         return _DirectiveResolution.SET, directive.value
     if directive.operation is MergeOperation.OVERRIDE_IF_PRESENT and existing is None:
@@ -254,14 +365,17 @@ def deep_merge(configs: list[dict[str, Any]], list_merge_behaviour: ListMergeBeh
     !extend directive whose earlier value is not a list sets the value, i.e. extends an empty list;
     a !delete directive removes the key from the merged result, whether or not an earlier layer set it;
     a !override-if-present directive merges its subtree as usual when the key is already set by an
-    earlier layer, and is skipped (without creating the key) otherwise.
+    earlier layer, and is skipped (without creating the key) otherwise; a !merge_by:<id> or
+    !overwrite_by:<id> directive applies only to lists, combines them by the value of the id field
+    (deep-merging or replacing matched items, appending unmatched ones), and errors when the node
+    is not a list.
     """
     merged: dict[str, Any] = {}
     for config in configs:
         for key, value in config.items():
             existing = merged.get(key)
             if isinstance(value, MergeDirective):
-                resolution, value = _apply_directive(existing, value)
+                resolution, value = _apply_directive(existing, value, list_merge_behaviour)
                 if resolution is _DirectiveResolution.DELETE:
                     merged.pop(key, None)
                     continue

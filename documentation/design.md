@@ -392,14 +392,15 @@ flowchart LR
   - How lists are combined depends on the `list_merge_behaviour` constructor param: the default `overwrite` replaces the earlier list, while `extend` appends the later layer's items to the earlier layer's list.
 - **Merge directive tags** — a tag on a value forces how that node is merged, overriding the loader's default behaviour.
 
-  | | Default behaviour | `!overwrite` | `!extend` | `!delete` | `!override-if-present` |
-  | --- | --- | --- | --- | --- | --- |
-  | Dicts | Merged recursively, always. | Replaces the whole section instead of merging. | No effect — merging is already the default. | Removes the key entirely. | Merges the subtree when the key was set by a lower layer; skips it without creating the key otherwise. |
-  | Lists | Set by the `list_merge_behaviour` constructor param: `overwrite` (default) or `extend`. | Replaces the list. | Appends the items to the earlier layer's list. | Removes the key entirely. | Not allowed — the tag only accepts a mapping value. |
+  | | Default behaviour | `!overwrite` | `!extend` | `!delete` | `!override-if-present` | `!merge_by:<field>` | `!overwrite_by:<field>` |
+  | --- | --- | --- | --- | --- | --- | --- | --- |
+  | Dicts | Merged recursively, always. | Replaces the whole section instead of merging. | No effect — merging is already the default. | Removes the key entirely. | Merges the subtree when the key was set by a lower layer; skips it without creating the key otherwise. | Error — the tag requires a list of mappings. | Error — the tag requires a list of mappings. |
+  | Lists | Set by the `list_merge_behaviour` constructor param: `overwrite` (default) or `extend`. | Replaces the list. | Appends the items to the earlier layer's list. | Removes the key entirely. | Not allowed — the tag only accepts a mapping value. | Deep-merges each item onto the earlier item with the same `<field>` value; unmatched items are appended. | Replaces each earlier item with the same `<field>` value wholesale; unmatched items are appended. |
 
   - Tags are stripped during merging and never reach the validated model.
   - `!delete` takes no value and is written bare after the key, e.g. `timeout: !delete`; it removes the key whether or not an earlier layer set it, and also applies to nested keys inside a section.
   - `!override-if-present` merges its subtree as if the tag weren't there when the key exists with a non-null value (an empty mapping counts as present, while a bare `null` counts as absent).
+  - `!merge_by:<field>` and `!overwrite_by:<field>` tag a list of mappings and name the field that identifies items, e.g. `subagents: !merge_by:name`. The merged list keeps the earlier layer's order; items with no match in the earlier list are appended. Duplicate `<field>` values in either list, an item without the field, or applying the tag to a node that is not a list are all errors. When the key was set by no earlier layer, the list is simply set. Re-applying the same mixin is therefore a no-op for matched items, instead of a duplicate-definition error.
   - Directives nested inside the subtree resolve against the merged section as usual, and the skipped subtree drops any directives inside it.
 - **Extend fallback** — `!extend` extends the earlier layer's list at that key. When the earlier layers hold no list there (missing key or non-list value), the value is simply set, which is the same as extending an empty list.
 - **Mixins** — any of the three file layers may declare a `_mixins` list; each entry references `mixins/<name>.yaml`, which is merged on top of the layer that declares it (in declaration order).

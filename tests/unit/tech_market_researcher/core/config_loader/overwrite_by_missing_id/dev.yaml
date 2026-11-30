@@ -1,0 +1,3 @@
+users: !overwrite_by:name
+  - name: alice
+    plan: pro

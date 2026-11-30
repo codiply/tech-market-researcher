@@ -1,3 +1,5 @@
+_mixins:
+  - subagent-it-jobs-watch-researcher
 model_providers:
   mlflow_gateway:
     base_url: http://localhost:5000/gateway/mlflow/v1

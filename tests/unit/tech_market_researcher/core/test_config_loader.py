@@ -279,6 +279,91 @@ def test_deep_merge_extend(configs: list[dict], expected: dict) -> None:
             {"a": {"x": {"p": 1}}},
             id="nested override-if-present skips a missing inner key",
         ),
+        pytest.param(
+            [
+                {"a": [{"id": "x", "p": 1}, {"id": "y"}]},
+                {"a": MergeDirective([{"id": "x", "q": 2}, {"id": "z"}], MergeOperation.MERGE_BY, "id")},
+            ],
+            ListMergeBehaviour.OVERWRITE,
+            {"a": [{"id": "x", "p": 1, "q": 2}, {"id": "y"}, {"id": "z"}]},
+            id="merge_by deep-merges matched items and appends unmatched ones",
+        ),
+        pytest.param(
+            [
+                {"a": [{"id": "x"}]},
+                {"a": MergeDirective([{"id": "x", "p": 2}, {"id": "y"}], MergeOperation.OVERWRITE_BY, "id")},
+            ],
+            ListMergeBehaviour.EXTEND,
+            {"a": [{"id": "x", "p": 2}, {"id": "y"}]},
+            id="overwrite_by replaces matched items wholesale and appends unmatched ones",
+        ),
+        pytest.param(
+            [{"a": MergeDirective([{"id": "x"}], MergeOperation.MERGE_BY, "id")}],
+            ListMergeBehaviour.OVERWRITE,
+            {"a": [{"id": "x"}]},
+            id="merge_by with no earlier list sets the value",
+        ),
+        pytest.param(
+            [{"a": MergeDirective([{"id": "x"}], MergeOperation.OVERWRITE_BY, "id")}],
+            ListMergeBehaviour.EXTEND,
+            {"a": [{"id": "x"}]},
+            id="overwrite_by with no earlier list sets the value",
+        ),
+        pytest.param(
+            [
+                {"a": [{"id": "x", "tools": ["fetch"]}]},
+                {
+                    "a": MergeDirective(
+                        [{"id": "x", "tools": MergeDirective(["eval"], MergeOperation.EXTEND)}],
+                        MergeOperation.MERGE_BY,
+                        "id",
+                    )
+                },
+            ],
+            ListMergeBehaviour.OVERWRITE,
+            {"a": [{"id": "x", "tools": ["fetch", "eval"]}]},
+            id="inner extend resolves inside a merge_by matched item",
+        ),
+        pytest.param(
+            [
+                {"a": [{"id": "x", "timeout": 10, "tools": ["fetch"]}]},
+                {
+                    "a": MergeDirective(
+                        [{"id": "x", "timeout": MergeDirective(None, MergeOperation.DELETE)}],
+                        MergeOperation.MERGE_BY,
+                        "id",
+                    )
+                },
+            ],
+            ListMergeBehaviour.OVERWRITE,
+            {"a": [{"id": "x", "tools": ["fetch"]}]},
+            id="inner delete resolves inside a merge_by matched item",
+        ),
+        pytest.param(
+            [
+                {"a": [{"id": "x", "cfg": {"p": 1}}]},
+                {
+                    "a": MergeDirective(
+                        [{"id": "x", "cfg": MergeDirective({"q": 2}, MergeOperation.OVERRIDE_IF_PRESENT)}],
+                        MergeOperation.MERGE_BY,
+                        "id",
+                    )
+                },
+            ],
+            ListMergeBehaviour.OVERWRITE,
+            {"a": [{"id": "x", "cfg": {"p": 1, "q": 2}}]},
+            id="inner override-if-present merges inside a merge_by matched item",
+        ),
+        pytest.param(
+            [
+                {"a": [{"id": "x", "p": 1}]},
+                {"a": MergeDirective([{"id": "x", "q": 2}], MergeOperation.MERGE_BY, "id")},
+                {"a": MergeDirective([{"id": "x", "r": 3}, {"id": "y"}], MergeOperation.OVERWRITE_BY, "id")},
+            ],
+            ListMergeBehaviour.OVERWRITE,
+            {"a": [{"id": "x", "r": 3}, {"id": "y"}]},
+            id="overwrite_by replaces an item merged by an earlier merge_by layer",
+        ),
     ],
 )
 def test_deep_merge_directives(configs: list[dict], behaviour: ListMergeBehaviour, expected: dict) -> None:
@@ -460,6 +545,96 @@ SCENARIOS: dict[str, Scenario] = {
             "extra_mixins_list.yaml": [],
         },
     ),
+    "merge_by_tag": Scenario(
+        expected={
+            "users": [
+                {"name": "alice", "plan": "pro"},
+                {"name": "bob", "plan": "free"},
+                {"name": "carol", "plan": "pro"},
+            ]
+        },
+        expected_dump={
+            "1_raw/_common.yaml": {"users": [{"name": "alice", "plan": "free"}, {"name": "bob", "plan": "free"}]},
+            "1_raw/dev.yaml": {
+                "users": MergeDirective(
+                    [{"name": "alice", "plan": "pro"}, {"name": "carol", "plan": "pro"}],
+                    MergeOperation.MERGE_BY,
+                    "name",
+                )
+            },
+            "2_configs_with_mixins/_common.yaml": {
+                "users": [{"name": "alice", "plan": "free"}, {"name": "bob", "plan": "free"}]
+            },
+            "2_configs_with_mixins/dev.yaml": {
+                "users": [{"name": "alice", "plan": "pro"}, {"name": "carol", "plan": "pro"}]
+            },
+            "3_merged/dev.yaml": {
+                "users": [
+                    {"name": "alice", "plan": "pro"},
+                    {"name": "bob", "plan": "free"},
+                    {"name": "carol", "plan": "pro"},
+                ]
+            },
+            "4_final/dev.yaml": {
+                "users": [
+                    {"name": "alice", "plan": "pro"},
+                    {"name": "bob", "plan": "free"},
+                    {"name": "carol", "plan": "pro"},
+                ]
+            },
+            "extra_mixins_list.yaml": [],
+        },
+    ),
+    "overwrite_by_tag": Scenario(
+        expected={
+            "users": [
+                {"name": "alice", "plan": "enterprise", "region": "eu"},
+                {"name": "bob", "plan": "free"},
+                {"name": "dave", "plan": "free"},
+            ]
+        },
+        expected_dump={
+            "1_raw/_common.yaml": {"users": [{"name": "alice", "plan": "free"}, {"name": "bob", "plan": "free"}]},
+            "1_raw/dev.yaml": {
+                "users": MergeDirective(
+                    [
+                        {"name": "alice", "plan": "enterprise", "region": "eu"},
+                        {"name": "dave", "plan": "free"},
+                    ],
+                    MergeOperation.OVERWRITE_BY,
+                    "name",
+                )
+            },
+            "2_configs_with_mixins/_common.yaml": {
+                "users": [{"name": "alice", "plan": "free"}, {"name": "bob", "plan": "free"}]
+            },
+            "2_configs_with_mixins/dev.yaml": {
+                "users": [
+                    {"name": "alice", "plan": "enterprise", "region": "eu"},
+                    {"name": "dave", "plan": "free"},
+                ]
+            },
+            "3_merged/dev.yaml": {
+                "users": [
+                    {"name": "alice", "plan": "enterprise", "region": "eu"},
+                    {"name": "bob", "plan": "free"},
+                    {"name": "dave", "plan": "free"},
+                ]
+            },
+            "4_final/dev.yaml": {
+                "users": [
+                    {"name": "alice", "plan": "enterprise", "region": "eu"},
+                    {"name": "bob", "plan": "free"},
+                    {"name": "dave", "plan": "free"},
+                ]
+            },
+            "extra_mixins_list.yaml": [],
+        },
+    ),
+    "merge_by_duplicate_ids": Scenario(error=ConfigInvalidError),
+    "overwrite_by_missing_id": Scenario(error=ConfigInvalidError),
+    "merge_by_earlier_scalar": Scenario(error=ConfigInvalidError),
+    "overwrite_by_scalar_value": Scenario(error=ConfigInvalidError),
     "mixin_list_extend": Scenario(
         expected={"tags": ["x", "y"]},
         expected_dump={
