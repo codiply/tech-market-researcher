@@ -12,6 +12,7 @@ requires-python = ">=3.14"
 dependencies = [
     "arize-otel~=0.14.1",
     "arize-phoenix~=22.0.1",
+    "beautifulsoup4~=4.15.0",
     "boto3~=1.44.9",
     "chromadb~=1.5.9",
     "deepagents[quickjs]~=0.7.41",

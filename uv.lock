@@ -5383,6 +5383,7 @@ source = { editable = "." }
 dependencies = [
     { name = "arize-otel" },
     { name = "arize-phoenix" },
+    { name = "beautifulsoup4" },
     { name = "boto3" },
     { name = "chromadb" },
     { name = "deepagents", extra = ["quickjs"] },
@@ -5423,6 +5424,7 @@ dev = [
 requires-dist = [
     { name = "arize-otel", specifier = "~=0.14.1" },
     { name = "arize-phoenix", specifier = "~=22.0.1" },
+    { name = "beautifulsoup4", specifier = "~=4.15.0" },
     { name = "boto3", specifier = "~=1.44.9" },
     { name = "chromadb", specifier = "~=1.5.9" },
     { name = "deepagents", extras = ["quickjs"], specifier = "~=0.7.41" },
