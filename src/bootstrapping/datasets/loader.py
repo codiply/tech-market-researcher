@@ -10,10 +10,11 @@ from pathlib import Path
 import jinja2
 import yaml
 
-from bootstrapping.common.configuration import DatasetFiltersConfig
+from bootstrapping.common.configuration import DatasetFiltersConfig, DatasetSourceConfig
 from bootstrapping.common.exceptions import BootstrapError
 from bootstrapping.datasets.filtering import apply_filters
 from bootstrapping.datasets.model import DatasetRecord
+from bootstrapping.datasets.sampling import sample_records
 
 logger = logging.getLogger(__name__)
 
@@ -85,3 +86,13 @@ def load_filtered_datasets(
 ) -> list[DatasetRecord]:
     """Load every record from the named dataset folders, then apply the filters."""
     return apply_filters(load_datasets(names, dump_rendered), filters)
+
+
+def load_dataset(config: DatasetSourceConfig, dump_rendered: bool = False) -> list[DatasetRecord]:
+    """Load the records for a dataset config, applying its filters and, when
+    enabled, reducing them to the developer sample.
+    """
+    records = load_filtered_datasets(config.local_directories, config.filters, dump_rendered)
+    if config.developer_sample:
+        records = sample_records(records, config.developer_sample_desired_count_per_dimension)
+    return records

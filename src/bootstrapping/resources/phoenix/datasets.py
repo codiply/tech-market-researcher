@@ -7,7 +7,7 @@ import httpx
 
 from bootstrapping.common.configuration import BootstrapConfig, PhoenixDatasetConfig
 from bootstrapping.common.exceptions import BootstrapError
-from bootstrapping.datasets.loader import load_filtered_datasets
+from bootstrapping.datasets.loader import load_dataset
 from bootstrapping.datasets.phoenix import PhoenixExample, to_phoenix_example
 
 logger = logging.getLogger(__name__)
@@ -32,7 +32,7 @@ def _ensure_dataset(client: httpx.Client, dataset_config: PhoenixDatasetConfig, 
     examples. Each mutating upload creates a new immutable dataset version, which experiments
     pin to for reproducible evaluations.
     """
-    loaded = load_filtered_datasets(dataset_config.local_directories, dataset_config.filters, dump_rendered)
+    loaded = load_dataset(dataset_config, dump_rendered)
     examples = [to_phoenix_example(r) for r in loaded]
     payload = PhoenixExample.to_payload(dataset_config.dataset_name, examples)
     if _find_dataset(client, dataset_config.dataset_name) is None:

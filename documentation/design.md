@@ -234,6 +234,20 @@ Evaluation flow, step by step:
 - **Loader** — a loader script applies filtering to the dataset and loads the records into MLflow (as a dataset) and Phoenix. It can load multiple datasets and merge them into a single MLflow or Phoenix dataset.
 - **Evals script** — runs the agent over the evaluation dataset, loading it from MLflow or Phoenix depending on the selected platform. A run can be restricted to a subset of the dataset's records, selected by their unique ids, so individual records can be debugged without running the whole dataset.
 
+### Representative developer sample
+
+Developers iterating on the agent need quick feedback loops, but running the full benchmark on every change is slow and expensive. An arbitrary small subset of the benchmark is no good either: it may miss the record kinds that actually exercise interesting behavior, so the feedback would not be representative.
+
+We therefore provision a small sample dataset alongside the full one, built from the same source records. The approach:
+
+- The loader considers a fixed, extensible list of **record shape dimensions** a record can have — for example whether it carries guidelines, expected facts, expected tool calls, an expected response, or source documents.
+- For every record shape dimension, it selects a *desired* number of records exercising it, reusing records already selected for another dimension.
+- It keeps the distinct union of all selections, so one record can count toward several dimensions.
+
+Because one record can exercise several dimensions, some dimensions end up with more records than the desired number in the final sample. That is acceptable: the number is a target per dimension, not a cap, so the sample is guaranteed to cover every dimension while staying small.
+
+Sampled records keep their original ids from the full dataset, so sample runs and full runs can be compared record by record.
+
 ### Scorer applicability (MLflow)
 
 - A built-in scorer is not always meaningful for every record (e.g. a correctness scorer with no expected answer, or a retrieval scorer for a run that never retrieved).

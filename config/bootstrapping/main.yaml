@@ -54,6 +54,12 @@ mlflow:
       dataset_name: benchmark
       local_directories:
         - benchmark
+    - experiment_name: tech-market-researcher
+      dataset_name: benchmark-dev-sample
+      developer_sample: true
+      developer_sample_desired_count_per_dimension: 1
+      local_directories:
+        - benchmark
 phoenix:
   datasets:
     - dataset_name: benchmark

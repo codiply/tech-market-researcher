@@ -8,7 +8,7 @@ from mlflow.exceptions import MlflowException
 
 from bootstrapping.common.configuration import BootstrapConfig, MlflowDatasetConfig
 from bootstrapping.common.exceptions import BootstrapError
-from bootstrapping.datasets.loader import load_filtered_datasets
+from bootstrapping.datasets.loader import load_dataset
 from bootstrapping.datasets.mlflow import MlflowDatasetRecord, record_input_hash, to_mlflow_record
 
 logger = logging.getLogger(__name__)
@@ -56,7 +56,7 @@ def _ensure_dataset(
     with a new record id (the server merge can only add keys, never remove them). Both
     pruning and re-insertion break any run/evaluation links to those record ids.
     """
-    loaded = load_filtered_datasets(dataset_config.local_directories, dataset_config.filters, dump_rendered)
+    loaded = load_dataset(dataset_config, dump_rendered)
     records = [to_mlflow_record(r) for r in loaded]
     dataset = _find_dataset(client, experiment_id, dataset_config.dataset_name)
     if dataset is None:

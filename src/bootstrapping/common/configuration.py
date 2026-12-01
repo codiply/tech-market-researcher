@@ -7,6 +7,7 @@ from pathlib import Path
 
 from pydantic import Field, SecretStr, field_validator, model_validator
 
+from bootstrapping.datasets.shape_dimensions import DIMENSION_MEMBERSHIP_PREDICATES
 from tech_market_researcher.core.common import BasePydanticModel
 from tech_market_researcher.core.config_loader import ConfigLoader, ConfigLoaderParams
 from tech_market_researcher.core.constants import (
@@ -129,7 +130,8 @@ class DatasetFiltersConfig(BasePydanticModel):
     """Record predicates for cherry-picking a subset of a dataset's folders.
 
     Each field is optional: None matches both cases, True selects only records
-    with the attribute, False only records without it.
+    with the attribute, False only records without it. Field names must match
+    record shape dimension names.
     """
 
     has_expected_response: bool | None = None
@@ -138,13 +140,30 @@ class DatasetFiltersConfig(BasePydanticModel):
     has_guidelines: bool | None = None
     has_source_documents: bool | None = None
 
+    @model_validator(mode="after")
+    def _check_dimensions(self) -> "DatasetFiltersConfig":
+        """Every set field must name a known record shape dimension."""
+        unknown = set(self.model_dump(exclude_none=True)) - set(DIMENSION_MEMBERSHIP_PREDICATES.keys())
+        if unknown:
+            raise ValueError(f"Unknown record shape dimension(s) in filters: {', '.join(sorted(unknown))}.")
+        return self
+
 
 class DatasetSourceConfig(BasePydanticModel):
-    """A dataset sourced from YAML files in local folders under assets/datasets/."""
+    """A dataset sourced from YAML files in local folders under assets/datasets/.
+
+    With developer_sample, the dataset is reduced to a small representative
+    sample: for each record shape dimension, up to
+    developer_sample_desired_count_per_dimension records exercising it are
+    selected, unioned across dimensions; a record can count toward several,
+    so a dimension may end up with more records than desired.
+    """
 
     dataset_name: str
     local_directories: list[str] = []
     filters: DatasetFiltersConfig = Field(default_factory=DatasetFiltersConfig)
+    developer_sample: bool = False
+    developer_sample_desired_count_per_dimension: int = Field(default=1, gt=0)
 
 
 class MlflowDatasetConfig(DatasetSourceConfig):
