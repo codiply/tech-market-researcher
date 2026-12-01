@@ -17,7 +17,17 @@ supervisor:
 
 **No manual setup is needed on the cluster**: the sandbox runs in raw mode, creating and managing its pod directly through the Kubernetes API with the active `kubectl` kubeconfig. No manifests, controllers, or CRDs are installed on the cluster — the only requirement is a running cluster that `kubectl` can reach (minikube). `./stack.sh up` starts minikube if it is not running, and `./stack.sh down` stops it (both are no-ops when minikube is not installed). Each pod comes with a deny-all NetworkPolicy, and both the pod and the policy are deleted automatically when the agent shuts down, so nothing lingers on the cluster.
 
-## Code interpreter backend access
+## Code interpreter
+
+The code interpreter middleware adds a sandboxed JavaScript REPL to the supervisor. `supervisor.code_interpreter.enabled` turns it off entirely; the defaults below then have no effect.
+
+- `timeout_seconds` (default `60`): per-eval deadline in seconds, measured inside the QuickJS VM; an eval that exceeds it fails. `null` disables the deadline.
+- `memory_limit_mb` (default `64`): maximum QuickJS heap, in MiB.
+- `max_ptc_calls` (default `256`): maximum programmatic tool calls one eval may make.
+- `max_result_chars` (default `4000`): results and console output blocks are independently truncated to this many characters.
+- `mode` (default `thread`): how long the variables and globals of earlier `eval` calls survive — for the whole conversation (`thread`); for one full agent reply to a user message, which spans all of its tool calls and LLM calls (`turn`); or never, with each `eval` running in a fresh REPL (`call`).
+- `capture_console` (default `true`): buffer `console.log/warn/error` calls into stdout blocks alongside the eval result.
+- `max_snapshot_mb` (default `null`): maximum persisted REPL snapshot size, in MiB; `null` leaves it unbounded.
 
 By default, the code interpreter's REPL has no access to the agent's filesystem backend. `supervisor.code_interpreter.backend_access` gives the REPL an `fs` bridge (read, write, list, stat, and delete) to the backend. It is a config validation error unless the [sandbox backend](#sandbox-backend-kubernetes) is selected, so the REPL can only ever reach the pod's filesystem, never the host:
 
@@ -26,8 +36,12 @@ supervisor:
   backend:
     kind: sandbox
   code_interpreter:
+    enabled: true
+    timeout_seconds: 60
     backend_access: true
 ```
+
+The per-capability `include_in_interpreter` flags expose the capability's tools to the REPL's programmatic tool calling. They are ignored (a warning is logged) when the code interpreter itself is disabled.
 
 ## Subagents
 

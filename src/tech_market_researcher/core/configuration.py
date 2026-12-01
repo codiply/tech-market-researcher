@@ -335,9 +335,55 @@ class SubagentConfig(BasePydanticModel):
 class CodeInterpreterConfig(BasePydanticModel):
     """Code interpreter (JavaScript REPL) settings."""
 
+    enabled: bool = True
+    # Per-eval execution deadline in seconds, measured inside the QuickJS VM: an eval that
+    # exceeds it fails. None disables the deadline, which lets a runaway eval run forever.
+    timeout_seconds: float | None = 60.0
+    # Maximum QuickJS heap, in mebibytes, shared across all REPL contexts.
+    memory_limit_mb: float = 64.0
+    # Maximum number of programmatic tool (tools.*) bridge calls one eval may make.
+    max_ptc_calls: int = 256
+    # Results and console output blocks are independently truncated to this many characters.
+    max_result_chars: int = 4000
+    # REPL state lifetime: the whole conversation, one full agent reply, or one eval call.
+    mode: Literal["thread", "turn", "call"] = "thread"
+    # Buffer console.log/warn/error calls into stdout blocks alongside the eval result.
+    capture_console: bool = True
+    # Maximum persisted REPL snapshot size, in mebibytes; None leaves it unbounded.
+    max_snapshot_mb: float | None = None
     # Give the REPL access to the agent's filesystem backend via its `fs` bridge.
     # Allowed only with the sandbox agent backend (see SupervisorConfig).
     backend_access: bool = False
+
+    @model_validator(mode="after")
+    def _check_timeout_seconds(self) -> "CodeInterpreterConfig":
+        if self.timeout_seconds is not None and self.timeout_seconds <= 0:
+            raise ConfigurationError(f"timeout_seconds must be > 0 or null, got {self.timeout_seconds}.")
+        return self
+
+    @model_validator(mode="after")
+    def _check_memory_limit_mb(self) -> "CodeInterpreterConfig":
+        if self.memory_limit_mb <= 0:
+            raise ConfigurationError(f"memory_limit_mb must be > 0, got {self.memory_limit_mb}.")
+        return self
+
+    @model_validator(mode="after")
+    def _check_max_ptc_calls(self) -> "CodeInterpreterConfig":
+        if self.max_ptc_calls < 1:
+            raise ConfigurationError(f"max_ptc_calls must be >= 1, got {self.max_ptc_calls}.")
+        return self
+
+    @model_validator(mode="after")
+    def _check_max_result_chars(self) -> "CodeInterpreterConfig":
+        if self.max_result_chars < 1:
+            raise ConfigurationError(f"max_result_chars must be >= 1, got {self.max_result_chars}.")
+        return self
+
+    @model_validator(mode="after")
+    def _check_max_snapshot_mb(self) -> "CodeInterpreterConfig":
+        if self.max_snapshot_mb is not None and self.max_snapshot_mb <= 0:
+            raise ConfigurationError(f"max_snapshot_mb must be > 0 or null, got {self.max_snapshot_mb}.")
+        return self
 
 
 class SupervisorConfig(BasePydanticModel):
@@ -368,7 +414,11 @@ class SupervisorConfig(BasePydanticModel):
 
     @model_validator(mode="after")
     def _check_code_interpreter_backend_access(self) -> "SupervisorConfig":
-        if self.code_interpreter.backend_access and self.backend.kind is not AgentBackendKind.SANDBOX:
+        if (
+            self.code_interpreter.enabled
+            and self.code_interpreter.backend_access
+            and self.backend.kind is not AgentBackendKind.SANDBOX
+        ):
             msg = "code interpreter backend access requires the sandbox agent backend"
             raise ConfigurationError(msg)
         return self

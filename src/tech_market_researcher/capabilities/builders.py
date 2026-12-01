@@ -95,6 +95,46 @@ class CapabilityToolset(BasePydanticModel):
         return names
 
 
+def build_code_interpreter_middleware(
+    code_interpreter: CodeInterpreterConfig,
+    interpreter_tool_names: list[str],
+) -> AgentMiddleware[Any, Any, Any] | None:
+    """Build the code interpreter middleware, or None when the interpreter is disabled. The
+    interpreter gets programmatic access to the tools of the capabilities exposed to it;
+    the tool list is ignored (with a warning) when the interpreter is off."""
+    if not code_interpreter.enabled:
+        if interpreter_tool_names:
+            logger.warning(
+                "the code interpreter is disabled, so its programmatic tool calling list is ignored: %s",
+                interpreter_tool_names,
+            )
+        return None
+    logger.info(
+        "adding the code interpreter middleware, with programmatic tool calling for: %s, backend access: %s, "
+        "mode: %s, timeout_seconds: %s",
+        interpreter_tool_names or "no tools",
+        code_interpreter.backend_access,
+        code_interpreter.mode,
+        code_interpreter.timeout_seconds,
+    )
+    ptc: list[str | BaseTool] | None = list(interpreter_tool_names) or None
+    return CodeInterpreterMiddleware(
+        ptc=ptc,
+        fs=code_interpreter.backend_access or None,
+        timeout=code_interpreter.timeout_seconds,
+        memory_limit=round(code_interpreter.memory_limit_mb * 1024 * 1024),
+        max_ptc_calls=code_interpreter.max_ptc_calls,
+        max_result_chars=code_interpreter.max_result_chars,
+        mode=code_interpreter.mode,
+        capture_console=code_interpreter.capture_console,
+        max_snapshot_bytes=(
+            round(code_interpreter.max_snapshot_mb * 1024 * 1024)
+            if code_interpreter.max_snapshot_mb is not None
+            else None
+        ),
+    )
+
+
 def build_middleware_list(
     config: CapabilitiesConfig,
     capability_toolset: CapabilityToolset,
@@ -106,15 +146,10 @@ def build_middleware_list(
     middlewares: list[AgentMiddleware[Any, Any, Any]] = []
     if config.todo_list.enabled:
         middlewares.append(TodoListMiddleware())
-    interpreter_tool_names = capability_toolset.interpreter_tool_names(config.todo_list)
-    backend_access = code_interpreter.backend_access
-    logger.info(
-        "adding the code interpreter middleware, with programmatic tool calling for: %s, backend access: %s",
-        interpreter_tool_names or "no tools",
-        backend_access,
-    )
-    ptc: list[str | BaseTool] | None = list(interpreter_tool_names) or None
-    middlewares.append(CodeInterpreterMiddleware(ptc=ptc, fs=backend_access or None))
+    if middleware := build_code_interpreter_middleware(
+        code_interpreter, capability_toolset.interpreter_tool_names(config.todo_list)
+    ):
+        middlewares.append(middleware)
     return middlewares
 
 

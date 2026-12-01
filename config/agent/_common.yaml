@@ -47,6 +47,21 @@ supervisor:
       db_password_env_var_name: AGENT_DB_PASSWORD
       schema_name: checkpoints
   code_interpreter:
+    enabled: true
+    # Per-eval QuickJS VM deadline in seconds; null disables it.
+    timeout_seconds: 60
+    # Maximum QuickJS heap, in MiB.
+    memory_limit_mb: 64
+    # Maximum number of programmatic tool calls one eval may make.
+    max_ptc_calls: 256
+    # Result and console output blocks are independently truncated to this many characters.
+    max_result_chars: 4000
+    # REPL state lifetime: thread (whole conversation), turn (one full agent reply), or call (one eval).
+    mode: thread
+    # Buffer console.log/warn/error calls into stdout blocks alongside the eval result.
+    capture_console: true
+    # Maximum persisted REPL snapshot size, in MiB; null leaves it unbounded.
+    max_snapshot_mb: null
     # Gives the code interpreter's REPL its `fs` bridge to the agent's filesystem backend;
     # the agent fails at startup unless the sandbox backend (kind: sandbox) is selected.
     backend_access: false

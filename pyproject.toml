@@ -21,6 +21,7 @@ dependencies = [
     "jinja2~=3.1.6",
     "langchain-kubernetes[raw]~=0.4.0",
     "langchain-openai~=1.8.5",
+    "langchain-quickjs~=0.4.0",
     "langgraph-checkpoint-postgres~=3.2.1",
     "markdownify~=1.2.4",
     "mlflow~=3.18.0",
