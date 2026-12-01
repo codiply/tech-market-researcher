@@ -65,6 +65,11 @@ phoenix:
     - dataset_name: benchmark
       local_directories:
         - benchmark
+    - dataset_name: benchmark-dev-sample
+      developer_sample: true
+      developer_sample_desired_count_per_dimension: 1
+      local_directories:
+        - benchmark
   ai_providers:
     - provider_name: mlflow_ai_gateway
       description: MLflow AI Gateway
