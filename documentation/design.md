@@ -243,6 +243,7 @@ We therefore provision a small sample dataset alongside the full one, built from
 - The loader considers a fixed, extensible list of **record shape dimensions** a record can have — for example whether it carries guidelines, expected facts, expected tool calls, an expected response, or source documents.
 - For every record shape dimension, it selects a *desired* number of records exercising it, reusing records already selected for another dimension.
 - It keeps the distinct union of all selections, so one record can count toward several dimensions.
+- The desired number per dimension comes from exactly one of two settings: `developer_sample_desired_count_per_dimension`, the same absolute count for every dimension, or `developer_sample_desired_ratio_per_dimension`, a ratio in [0.0, 1.0] applied to how many records exercise each dimension (rounded up). The ratio is a target: because records can count toward several dimensions, the final per-dimension share of the sample may deviate from it.
 
 Because one record can exercise several dimensions, some dimensions end up with more records than the desired number in the final sample. That is acceptable: the number is a target per dimension, not a cap, so the sample is guaranteed to cover every dimension while staying small.
 

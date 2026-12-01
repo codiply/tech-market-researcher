@@ -153,17 +153,44 @@ class DatasetSourceConfig(BasePydanticModel):
     """A dataset sourced from YAML files in local folders under assets/datasets/.
 
     With developer_sample, the dataset is reduced to a small representative
-    sample: for each record shape dimension, up to
-    developer_sample_desired_count_per_dimension records exercising it are
-    selected, unioned across dimensions; a record can count toward several,
-    so a dimension may end up with more records than desired.
+    sample: for each record shape dimension, a desired number of records
+    exercising it is selected, unioned across dimensions; a record can count
+    toward several, so a dimension may end up with more records than desired.
+    The desired number per dimension is given by either
+    developer_sample_desired_count_per_dimension (an absolute count, same for
+    every dimension) or developer_sample_desired_ratio_per_dimension (a ratio
+    of the records exercising each dimension); exactly one of the two must be
+    set when the developer sample is enabled.
     """
 
     dataset_name: str
     local_directories: list[str] = []
     filters: DatasetFiltersConfig = Field(default_factory=DatasetFiltersConfig)
     developer_sample: bool = False
-    developer_sample_desired_count_per_dimension: int = Field(default=1, gt=0)
+    developer_sample_desired_count_per_dimension: int | None = Field(default=None, gt=0)
+    developer_sample_desired_ratio_per_dimension: float | None = Field(default=None, ge=0.0, le=1.0)
+
+    @model_validator(mode="after")
+    def _check_developer_sample_size(self) -> "DatasetSourceConfig":
+        """developer_sample requires exactly one of the two size settings."""
+        count = self.developer_sample_desired_count_per_dimension
+        ratio = self.developer_sample_desired_ratio_per_dimension
+        if count is not None and ratio is not None:
+            raise ValueError(
+                f"Dataset '{self.dataset_name}': define only one of "
+                "developer_sample_desired_count_per_dimension and developer_sample_desired_ratio_per_dimension."
+            )
+        if self.developer_sample and count is None and ratio is None:
+            raise ValueError(
+                f"Dataset '{self.dataset_name}': developer_sample requires one of "
+                "developer_sample_desired_count_per_dimension or developer_sample_desired_ratio_per_dimension."
+            )
+        if not self.developer_sample and (count is not None or ratio is not None):
+            raise ValueError(
+                f"Dataset '{self.dataset_name}': the developer_sample_desired_* settings "
+                "require developer_sample to be true."
+            )
+        return self
 
 
 class MlflowDatasetConfig(DatasetSourceConfig):

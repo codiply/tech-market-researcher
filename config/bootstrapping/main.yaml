@@ -60,6 +60,12 @@ mlflow:
       developer_sample_desired_count_per_dimension: 1
       local_directories:
         - benchmark
+    - experiment_name: tech-market-researcher
+      dataset_name: benchmark-sample-50pct
+      developer_sample: true
+      developer_sample_desired_ratio_per_dimension: 0.5
+      local_directories:
+        - benchmark
 phoenix:
   datasets:
     - dataset_name: benchmark
@@ -68,6 +74,11 @@ phoenix:
     - dataset_name: benchmark-dev-sample
       developer_sample: true
       developer_sample_desired_count_per_dimension: 1
+      local_directories:
+        - benchmark
+    - dataset_name: benchmark-sample-50pct
+      developer_sample: true
+      developer_sample_desired_ratio_per_dimension: 0.5
       local_directories:
         - benchmark
   ai_providers:

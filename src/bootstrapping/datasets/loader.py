@@ -14,7 +14,7 @@ from bootstrapping.common.configuration import DatasetFiltersConfig, DatasetSour
 from bootstrapping.common.exceptions import BootstrapError
 from bootstrapping.datasets.filtering import apply_filters
 from bootstrapping.datasets.model import DatasetRecord
-from bootstrapping.datasets.sampling import sample_records
+from bootstrapping.datasets.sampling import desired_counts_from_count, desired_counts_from_ratio, sample_records
 
 logger = logging.getLogger(__name__)
 
@@ -94,5 +94,14 @@ def load_dataset(config: DatasetSourceConfig, dump_rendered: bool = False) -> li
     """
     records = load_filtered_datasets(config.local_directories, config.filters, dump_rendered)
     if config.developer_sample:
-        records = sample_records(records, config.developer_sample_desired_count_per_dimension)
+        if config.developer_sample_desired_ratio_per_dimension is not None:
+            desired_counts = desired_counts_from_ratio(records, config.developer_sample_desired_ratio_per_dimension)
+        elif config.developer_sample_desired_count_per_dimension is not None:
+            desired_counts = desired_counts_from_count(config.developer_sample_desired_count_per_dimension)
+        else:
+            raise BootstrapError(
+                f"Dataset '{config.dataset_name}': the developer sample requires a desired "
+                "per-dimension count or ratio."
+            )
+        records = sample_records(records, desired_counts)
     return records
