@@ -5,6 +5,11 @@ record exercises that dimension (e.g. it carries guidelines). The registry is
 the single extension point for new record shape dimensions: it feeds both the
 dataset filters and the developer sample, and a filter config field may be
 declared for each dimension name.
+
+A dimension exists only for a record field that some evaluator or scorer
+consumes, so the developer sample guarantees every evaluator or scorer has at
+least one record to score. A record field no evaluator or scorer reads (e.g.
+tags, input context) gets no dimension.
 """
 
 from collections.abc import Callable

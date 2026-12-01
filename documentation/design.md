@@ -240,7 +240,8 @@ Developers iterating on the agent need quick feedback loops, but running the ful
 
 We therefore provision a small sample dataset alongside the full one, built from the same source records. The approach:
 
-- The loader considers a fixed, extensible list of **record shape dimensions** a record can have — for example whether it carries guidelines, expected facts, expected tool calls, an expected response, or source documents.
+- The loader considers a fixed, extensible list of **record shape dimensions** a record can have — currently whether it carries an expected response, expected facts, expected tool calls, guidelines, or source documents.
+- A dimension exists only for a record field that some evaluator or scorer consumes, so the sample guarantees every evaluator or scorer has at least one record to work with. A record field no evaluator or scorer reads (e.g. tags, input context) gets no dimension.
 - For every record shape dimension, it selects a *desired* number of records exercising it, reusing records already selected for another dimension.
 - It keeps the distinct union of all selections, so one record can count toward several dimensions.
 - The desired number per dimension comes from exactly one of two settings: `developer_sample_desired_count_per_dimension`, the same absolute count for every dimension, or `developer_sample_desired_ratio_per_dimension`, a ratio in [0.0, 1.0] applied to how many records exercise each dimension (rounded up). The ratio is a target: because records can count toward several dimensions, the final per-dimension share of the sample may deviate from it.
