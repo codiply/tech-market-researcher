@@ -17,9 +17,9 @@ from evaluations.common.constants import (
     EvalsPlatform,
 )
 from evaluations.mlflow.configuration import load_config as load_mlflow_config
-from evaluations.mlflow.evaluate import mlflow_evaluate
+from evaluations.mlflow.evaluate import MlflowEvaluateParams, mlflow_evaluate
 from evaluations.phoenix.configuration import load_config as load_phoenix_config
-from evaluations.phoenix.evaluate import phoenix_evaluate
+from evaluations.phoenix.evaluate import PhoenixEvaluateParams, phoenix_evaluate
 from tech_market_researcher.core.configuration import ApplicationConfig
 
 # pylint: enable=wrong-import-position
@@ -44,11 +44,27 @@ def main() -> None:
         if eval_args.platform == EvalsPlatform.MLLFLOW:
             agent_args.extra_mixins = [*agent_args.extra_mixins, EVALS_MLFLOW_AGENT_MIXIN]
             mlflow_config = load_mlflow_config(eval_args.evals_config_name, eval_args.extra_mixins_evals)
-            mlflow_evaluate(mlflow_config, agent_args, [_update_config], eval_args.record_filters)
+            mlflow_evaluate(
+                MlflowEvaluateParams(
+                    config=mlflow_config,
+                    agent_args=agent_args,
+                    config_mutations_hooks=[_update_config],
+                    record_filters=eval_args.record_filters,
+                    scorer_filters=eval_args.evaluator_filters,
+                )
+            )
         elif eval_args.platform == EvalsPlatform.PHOENIX:
             agent_args.extra_mixins = [*agent_args.extra_mixins, EVALS_PHOENIX_AGENT_MIXIN]
             phoenix_config = load_phoenix_config(eval_args.evals_config_name, eval_args.extra_mixins_evals)
-            phoenix_evaluate(phoenix_config, agent_args, [_update_config], eval_args.record_filters)
+            phoenix_evaluate(
+                PhoenixEvaluateParams(
+                    config=phoenix_config,
+                    agent_args=agent_args,
+                    config_mutations_hooks=[_update_config],
+                    record_filters=eval_args.record_filters,
+                    evaluator_filters=eval_args.evaluator_filters,
+                )
+            )
         else:
             raise NotImplementedError(f"Platform '{eval_args.platform.value}' is not implemented yet.")
     finally:

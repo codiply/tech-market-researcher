@@ -9,14 +9,18 @@ from collections.abc import Callable, Sequence
 from datetime import datetime, timezone
 
 import mlflow
+from mlflow.entities import DatasetRecord
 from mlflow.genai.scorers import Scorer
+from pydantic import Field
 
 from evaluations.common.constants import EVALS_RUN_NAME_PREFIX
+from evaluations.common.filtering import format_example_list
 from evaluations.common.runtime_context import build_runtime_context
 from evaluations.mlflow.configuration import HarnessConfig, MlflowEvaluationConfig
 from evaluations.mlflow.scorers import build_scorers_list
 from tech_market_researcher.agents.main import TechMarketResearcherAgent, create_agent
 from tech_market_researcher.core.arguments import AgentCommandLineArguments
+from tech_market_researcher.core.common import BasePydanticModel
 from tech_market_researcher.core.configuration import ApplicationConfig
 
 logger = logging.getLogger(__name__)
@@ -61,11 +65,48 @@ def _apply_harness_env(harness: HarnessConfig) -> None:
             os.environ[name] = str(value)
 
 
+def _filter_dataset_records(records: list[DatasetRecord], patterns: Sequence[str]) -> list[DatasetRecord]:
+    """Return the records whose unique id matches a pattern.
+
+    The patterns use fnmatch glob syntax and are matched against each record's unique id
+    ``<dataset>/<file>/<number>`` assigned at bootstrap; e.g. ``benchmark/records-002/1``
+    selects one record and ``benchmark/records-002/*`` every record of a file.
+    """
+    return [
+        record
+        for record in records
+        if (unique_id := (record.tags or {}).get("unique_id"))
+        and any(fnmatch.fnmatch(unique_id, pattern) for pattern in patterns)
+    ]
+
+
+def _apply_record_filters(records: list[DatasetRecord], record_filters: Sequence[str]) -> list[DatasetRecord]:
+    """Return the records whose unique id matches any of the glob patterns, if any."""
+    if not record_filters:
+        return records
+    before = len(records)
+    all_ids = [(record.tags or {}).get("unique_id") or "(no unique_id)" for record in records]
+    filtered = _filter_dataset_records(records, record_filters)
+    if not filtered:
+        raise ValueError(
+            f"No dataset record matches the record filter(s): {', '.join(record_filters)}. "
+            f"Available unique ids: {format_example_list(all_ids)}."
+        )
+    logger.info(
+        "Record filter(s) %s selected %d of %d dataset record(s).",
+        record_filters,
+        len(filtered),
+        before,
+    )
+    return filtered
+
+
 def _run_mlflow_harness(
     config: MlflowEvaluationConfig,
     agent: TechMarketResearcherAgent,
     agent_loop: asyncio.AbstractEventLoop,
     record_filters: Sequence[str] = (),
+    scorer_filters: Sequence[str] = (),
 ) -> None:
     """Run the MLflow evaluation harness against the dataset named by the config."""
     # The run is started on this thread: MLflow's active run is thread-local, and
@@ -73,23 +114,7 @@ def _run_mlflow_harness(
     with mlflow.start_run(run_name=_run_name()):
         experiment = mlflow.set_experiment(config.experiment_name)
         dataset = _find_dataset(mlflow.MlflowClient(), experiment.experiment_id, config.dataset_name)
-        records = dataset.records
-        if record_filters:
-            before = len(records)
-            records = [
-                record
-                for record in records
-                if (unique_id := (record.tags or {}).get("unique_id"))
-                and any(fnmatch.fnmatch(unique_id, pattern) for pattern in record_filters)
-            ]
-            if not records:
-                raise ValueError(f"No dataset record matches the record filter(s): {', '.join(record_filters)}.")
-            logger.info(
-                "Record filter(s) %s selected %d of %d dataset record(s).",
-                record_filters,
-                len(records),
-                before,
-            )
+        records = _apply_record_filters(dataset.records, record_filters)
         data = [
             {"inputs": record.inputs, "expectations": record.expectations} for record in records if record.expectations
         ]
@@ -101,17 +126,23 @@ def _run_mlflow_harness(
             return asyncio.run_coroutine_threadsafe(_predict_fn_for(agent, messages, context), agent_loop).result()
 
         # The judge runs against the AI Gateway endpoint of the active tracking server.
-        scorers: list[Scorer] = build_scorers_list(config)
+        scorers: list[Scorer] = build_scorers_list(config, scorer_filters)
         mlflow.genai.evaluate(data=data, predict_fn=predict_fn, scorers=scorers)
 
 
-def mlflow_evaluate(
-    config: MlflowEvaluationConfig,
-    agent_args: AgentCommandLineArguments,
-    config_mutations_hooks: list[Callable[[ApplicationConfig], None]],
-    record_filters: Sequence[str] = (),
-) -> None:
+class MlflowEvaluateParams(BasePydanticModel):
+    """Parameters of one MLflow evaluation run."""
+
+    config: MlflowEvaluationConfig
+    agent_args: AgentCommandLineArguments
+    config_mutations_hooks: list[Callable[[ApplicationConfig], None]]
+    record_filters: list[str] = Field(default_factory=list)
+    scorer_filters: list[str] = Field(default_factory=list)
+
+
+def mlflow_evaluate(params: MlflowEvaluateParams) -> None:
     """Evaluate the agent against the MLflow dataset named by the config using its guidelines."""
+    config = params.config
     _apply_harness_env(config.harness)
     mlflow.set_tracking_uri(os.environ["MLFLOW_SERVER_URI"].rstrip("/"))
     # MLflow's evaluation harness runs each record on its own short-lived event loop, but
@@ -123,7 +154,9 @@ def mlflow_evaluate(
     loop_thread.start()
     # The agent must be created on the same event loop on which it is invoked, so
     # create it on the dedicated agent loop.
-    agent = asyncio.run_coroutine_threadsafe(create_agent(agent_args, config_mutations_hooks), agent_loop).result()
+    agent = asyncio.run_coroutine_threadsafe(
+        create_agent(params.agent_args, params.config_mutations_hooks), agent_loop
+    ).result()
 
     async def _evaluate() -> None:
         # Exiting the agent context releases its async resources before the loop is
@@ -132,7 +165,9 @@ def mlflow_evaluate(
             # The harness blocks, so run it in a worker thread to keep the agent loop
             # free to service the agent calls the harness dispatches to it. The loop is
             # passed so those calls are dispatched to the same loop the agent was created on.
-            await asyncio.to_thread(_run_mlflow_harness, config, agent, agent_loop, record_filters)
+            await asyncio.to_thread(
+                _run_mlflow_harness, config, agent, agent_loop, params.record_filters, params.scorer_filters
+            )
 
     asyncio.run_coroutine_threadsafe(_evaluate(), agent_loop).result()
     # Stop the dedicated agent loop, which otherwise keeps running in its daemon thread;

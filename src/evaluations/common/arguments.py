@@ -26,6 +26,7 @@ class EvalsCommandLineArguments(BaseCommandLineArguments):
     evals_config_name: str
     platform: EvalsPlatform
     record_filters: list[str] = Field(default_factory=list)
+    evaluator_filters: list[str] = Field(default_factory=list)
     extra_mixins_evals: list[str] = Field(default_factory=list)
     extra_mixins_agent: list[str] = Field(default_factory=list)
 
@@ -85,8 +86,21 @@ class EvalsCommandLineArguments(BaseCommandLineArguments):
             default=[],
             help=(
                 "Run only the dataset records whose unique id matches the glob pattern, e.g. "
-                "'benchmark/news/001' or 'benchmark/news/*'; can be repeated, records matching "
+                "'benchmark/records-002/1' or 'benchmark/records-002/*'; can be repeated, records matching "
                 "any pattern run."
+            ),
+        )
+        parser.add_argument(
+            "--evaluator-filter",
+            "--scorer-filter",
+            dest="evaluator_filters",
+            action="append",
+            default=[],
+            help=(
+                "Run only the evaluators whose name matches the glob pattern, e.g. "
+                "'faithfulness' or 'tool_call_*'; the names are the platform's evaluator/scorer "
+                "names from the evals config; can be repeated, evaluators matching any pattern "
+                "run."
             ),
         )
 

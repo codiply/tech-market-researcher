@@ -1,5 +1,7 @@
 """Builds the list of MLflow scorers from the evaluation config."""
 
+import logging
+from collections.abc import Sequence
 from enum import Enum
 from typing import Any, Callable
 
@@ -25,8 +27,11 @@ from mlflow.genai.scorers import (
 from mlflow.genai.utils.trace_utils import parse_inputs_to_str, parse_outputs_to_str
 
 from evaluations.common.fields import get_field, get_field_list
+from evaluations.common.filtering import format_example_list, matches_any_pattern
 from evaluations.mlflow.configuration import BaseScorerConfig, MlflowEvaluationConfig
 from tech_market_researcher.core.common import BasePydanticModel
+
+logger = logging.getLogger(__name__)
 
 # Logged per record for scorers a dataset record cannot satisfy; MLflow excludes any
 # non-yes/no string from the aggregated run metrics, so the mean covers applicable
@@ -493,11 +498,36 @@ if set(_SCORERS_BUILDERS) != set(ScorerType):
     raise ValueError("_SCORERS_BUILDERS must have exactly one builder per ScorerType.")
 
 
-def build_scorers_list(config: MlflowEvaluationConfig) -> list[Scorer]:
-    """Build the scorers enabled in the config; the judge goes through the AI Gateway."""
+def build_scorers_list(config: MlflowEvaluationConfig, scorer_filters: Sequence[str] = ()) -> list[Scorer]:
+    """Build the scorers enabled in the config and matching the filters, if any.
+
+    The filters are fnmatch glob patterns against the scorer names (the ``scorers`` config
+    keys), so a filtered run never constructs the skipped scorers' judge clients.
+    """
+    selected = [
+        scorer_type
+        for scorer_type in ScorerType
+        if not scorer_filters or matches_any_pattern(scorer_type.value, scorer_filters)
+    ]
+    if scorer_filters and not selected:
+        raise ValueError(
+            f"No scorer matches the scorer filter(s): {', '.join(scorer_filters)}. "
+            f"Available names: {format_example_list([scorer_type.value for scorer_type in ScorerType])}."
+        )
+    if len(selected) < len(ScorerType):
+        logger.info(
+            "Scorer filter(s) %s selected scorers: %s.",
+            list(scorer_filters),
+            ", ".join(scorer_type.value for scorer_type in selected),
+        )
     scorers: list[Scorer] = []
-    for scorer_type in ScorerType:
+    for scorer_type in selected:
         scorers.extend(_SCORERS_BUILDERS[scorer_type](config))
     if not scorers:
+        if scorer_filters:
+            raise ValueError(
+                f"The scorer(s) {', '.join(scorer_type.value for scorer_type in selected)} "
+                "selected by the filters are disabled in the evaluation config."
+            )
         raise ValueError("No scorers are enabled in the evaluation config.")
     return scorers

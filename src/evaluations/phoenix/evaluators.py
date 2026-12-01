@@ -1,8 +1,9 @@
 """Builds the list of Phoenix evaluators from the evaluation config."""
 
 import asyncio
+import logging
 import os
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from enum import Enum
 from typing import Any, Callable, cast
 
@@ -28,7 +29,10 @@ from phoenix.evals.metrics import (
 from pydantic import BaseModel, Field
 
 from evaluations.common.fields import get_field, get_field_list
+from evaluations.common.filtering import format_example_list, matches_any_pattern
 from evaluations.phoenix.configuration import BaseEvaluatorConfig, PhoenixEvaluationConfig
+
+logger = logging.getLogger(__name__)
 
 # The judge talks to the OpenAI-compatible MLflow AI Gateway endpoint. Its base URL is derived
 # from the tracking server URI (see the agent's model_providers in config/agent/_common.yaml).
@@ -492,11 +496,38 @@ if set(_EVALUATOR_BUILDERS) != set(EvaluatorType):
     raise ValueError("_EVALUATOR_BUILDERS must have exactly one builder per EvaluatorType.")
 
 
-def build_evaluators_list(config: PhoenixEvaluationConfig) -> list[ClientEvaluator]:
-    """Build the evaluators enabled in the config; the judge goes through the AI Gateway."""
+def build_evaluators_list(
+    config: PhoenixEvaluationConfig, evaluator_filters: Sequence[str] = ()
+) -> list[ClientEvaluator]:
+    """Build the evaluators enabled in the config and matching the filters, if any.
+
+    The filters are fnmatch glob patterns against the evaluator names (the ``evaluators``
+    config keys), so a filtered run never constructs the skipped evaluators' judge LLMs.
+    """
+    selected = [
+        evaluator_type
+        for evaluator_type in EvaluatorType
+        if not evaluator_filters or matches_any_pattern(evaluator_type.value, evaluator_filters)
+    ]
+    if evaluator_filters and not selected:
+        raise ValueError(
+            f"No evaluator matches the evaluator filter(s): {', '.join(evaluator_filters)}. "
+            f"Available names: {format_example_list([evaluator_type.value for evaluator_type in EvaluatorType])}."
+        )
+    if len(selected) < len(EvaluatorType):
+        logger.info(
+            "Evaluator filter(s) %s selected evaluators: %s.",
+            list(evaluator_filters),
+            ", ".join(evaluator_type.value for evaluator_type in selected),
+        )
     evaluators: list[ClientEvaluator] = []
-    for evaluator_type in EvaluatorType:
+    for evaluator_type in selected:
         evaluators.extend(_EVALUATOR_BUILDERS[evaluator_type](config))
     if not evaluators:
+        if evaluator_filters:
+            raise ValueError(
+                f"The evaluator(s) {', '.join(evaluator_type.value for evaluator_type in selected)} "
+                "selected by the filters are disabled in the evaluation config."
+            )
         raise ValueError("No evaluators are enabled in the evaluation config.")
     return evaluators
