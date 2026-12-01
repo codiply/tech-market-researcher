@@ -61,7 +61,12 @@ supervisor:
         deeper via the `page` query parameter. Summarise the market trends, including the
         most in-demand skills and their salary levels...
       tools: [fetch_page]  # capability tool names, max 5 per subagent
+      # model:  # optional; defaults to the supervisor's model when omitted
+      #   name: <model name>
+      #   provider: <key into model_providers>
 ```
+
+A subagent can run on a model other than the supervisor's by setting `model` (a `name` and a `provider` key into `model_providers`); omitting it inherits the supervisor's model. This is useful for running extraction-heavy subagents on a cheaper or faster model while the supervisor stays on a stronger one.
 
 An example subagent ships in the config: the `subagent-it-jobs-watch-researcher` mixin in `config/agent/mixins/` appends an `it-jobs-watch-researcher` subagent, which researches UK IT job market trends on ITJobWatch (permanent and contract roles). It is enabled by default in the common agent config; other configs can add it to their `_mixins` list, or pass it at runtime with `--extra-mixin`.
 

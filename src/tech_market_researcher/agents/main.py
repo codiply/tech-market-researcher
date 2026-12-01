@@ -8,7 +8,6 @@ from typing import Any
 from deepagents import create_deep_agent
 from langchain_core.messages import BaseMessage
 from langchain_core.runnables import RunnableConfig
-from langchain_openai import ChatOpenAI
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph.state import CompiledStateGraph
 
@@ -33,6 +32,7 @@ from tech_market_researcher.core.constants import (
 )
 from tech_market_researcher.core.debug_dumps import write_debug_dumps
 from tech_market_researcher.core.logging_setup import setup_agent_logging
+from tech_market_researcher.core.models import build_chat_model
 from tech_market_researcher.core.observability import agent_trace_context, setup_observability
 from tech_market_researcher.core.skills import materialize_skill_bundles
 
@@ -153,11 +153,7 @@ async def create_agent(
         config.environment,
         model_connection.model_name,
     )
-    model = ChatOpenAI(
-        model=model_connection.model_name,
-        base_url=model_connection.base_url,
-        api_key=model_connection.api_key,
-    )
+    model = build_chat_model(model_connection)
     capabilities = config.supervisor.capabilities
     # Accumulate releasable resources as they are constructed, so that if construction
     # fails, the caller never receives the agent and whatever was built is released here
@@ -176,7 +172,7 @@ async def create_agent(
             system_prompt=config.supervisor.system_prompt,
             tools=capability_toolset.flattened_tools(),
             middleware=build_middleware_list(capabilities, capability_toolset, config.supervisor.code_interpreter),
-            subagents=build_subagents(config.supervisor.subagents, capability_toolset) or None,
+            subagents=build_subagents(config, config.supervisor.subagents, capability_toolset, model) or None,
             context_schema=AgentRuntimeContext,
             checkpointer=checkpointer,
             skills=skills or None,

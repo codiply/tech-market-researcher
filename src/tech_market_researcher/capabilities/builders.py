@@ -9,6 +9,7 @@ from deepagents import SubAgent
 from langchain.agents.middleware import TodoListMiddleware
 from langchain.agents.middleware.todo import write_todos
 from langchain.agents.middleware.types import AgentMiddleware
+from langchain_core.language_models import BaseChatModel
 from langchain_core.tools import BaseTool
 from langchain_quickjs import CodeInterpreterMiddleware
 from pydantic import model_validator
@@ -37,6 +38,7 @@ from tech_market_researcher.core.configuration import (
     WebpageIndexerConfig,
 )
 from tech_market_researcher.core.errors import ConfigurationError
+from tech_market_researcher.core.models import build_chat_model
 from tech_market_researcher.core.webpage import domain_from_url, fetch_as_markdown
 from tech_market_researcher.integrations.chroma.collection import EmbeddingModelMismatchBehavior
 from tech_market_researcher.integrations.chroma.common import get_client
@@ -154,13 +156,16 @@ def build_middleware_list(
 
 
 def build_subagents(
+    config: ApplicationConfig,
     subagent_configs: Sequence[SubagentConfig],
     capability_toolset: CapabilityToolset,
+    default_model: BaseChatModel,
 ) -> list[SubAgent]:
     """Build the deepagents subagent specs from the supervisor's subagents config.
 
     Each subagent's configured tool names are resolved against the capability toolset, so an
-    unknown or disabled tool name fails the agent build.
+    unknown or disabled tool name fails the agent build. A subagent that configures its own
+    model runs on it; otherwise it inherits the supervisor's model.
     """
     tools_by_name = {tool.name: tool for capability in capability_toolset.tools for tool in capability.tools}
     subagents: list[SubAgent] = []
@@ -174,15 +179,27 @@ def build_subagents(
                 )
                 raise ConfigurationError(msg)
             tools.append(tools_by_name[tool_name])
+        model: BaseChatModel = default_model
+        logging_model_label = "inherited"
+        if subagent.model is not None:
+            model_connection = config.get_model_connection_details(subagent.model)
+            model = build_chat_model(model_connection)
+            logging_model_label = model_connection.qualified_model_name
         subagents.append(
             {
                 "name": subagent.name,
                 "description": subagent.description,
                 "system_prompt": subagent.system_prompt,
                 "tools": tools,
+                "model": model,
             }
         )
-        logger.info("Configured subagent '%s' with tools: %s", subagent.name, [tool.name for tool in tools] or "none")
+        logger.info(
+            "Configured subagent '%s' with model=%s and tools: %s",
+            subagent.name,
+            logging_model_label,
+            [tool.name for tool in tools] or "none",
+        )
     return subagents
 
 

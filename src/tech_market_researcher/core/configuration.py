@@ -317,6 +317,8 @@ class SubagentConfig(BasePydanticModel):
     system_prompt: str
     # Capability tool names (see the tool-definitions debug dump) the subagent may use.
     tools: list[str] = Field(default_factory=list)
+    # Model this subagent runs on. Omit to inherit the supervisor's model.
+    model: ModelConfig | None = None
 
     @model_validator(mode="after")
     def _check_tools(self) -> "SubagentConfig":
