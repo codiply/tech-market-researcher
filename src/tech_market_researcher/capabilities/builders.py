@@ -30,6 +30,7 @@ from tech_market_researcher.core.common import BasePydanticModel
 from tech_market_researcher.core.configuration import (
     ApplicationConfig,
     CapabilitiesConfig,
+    CodeInterpreterConfig,
     SubagentConfig,
     TodoListConfig,
     ToolCapabilityConfig,
@@ -97,6 +98,7 @@ class CapabilityToolset(BasePydanticModel):
 def build_middleware_list(
     config: CapabilitiesConfig,
     capability_toolset: CapabilityToolset,
+    code_interpreter: CodeInterpreterConfig,
 ) -> list[AgentMiddleware[Any, Any, Any]]:
     """Build the middleware list: the capabilities enabled in the config, plus the code
     interpreter, which gets programmatic access to the tools of the capabilities
@@ -105,12 +107,14 @@ def build_middleware_list(
     if config.todo_list.enabled:
         middlewares.append(TodoListMiddleware())
     interpreter_tool_names = capability_toolset.interpreter_tool_names(config.todo_list)
+    backend_access = code_interpreter.backend_access
     logger.info(
-        "adding the code interpreter middleware, with programmatic tool calling for: %s",
+        "adding the code interpreter middleware, with programmatic tool calling for: %s, backend access: %s",
         interpreter_tool_names or "no tools",
+        backend_access,
     )
     ptc: list[str | BaseTool] | None = list(interpreter_tool_names) or None
-    middlewares.append(CodeInterpreterMiddleware(ptc=ptc))
+    middlewares.append(CodeInterpreterMiddleware(ptc=ptc, fs=backend_access or None))
     return middlewares
 
 

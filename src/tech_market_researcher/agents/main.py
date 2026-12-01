@@ -175,7 +175,7 @@ async def create_agent(
             model=model,
             system_prompt=config.supervisor.system_prompt,
             tools=capability_toolset.flattened_tools(),
-            middleware=build_middleware_list(capabilities, capability_toolset),
+            middleware=build_middleware_list(capabilities, capability_toolset, config.supervisor.code_interpreter),
             subagents=build_subagents(config.supervisor.subagents, capability_toolset) or None,
             context_schema=AgentRuntimeContext,
             checkpointer=checkpointer,

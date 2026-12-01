@@ -332,6 +332,14 @@ class SubagentConfig(BasePydanticModel):
         return self
 
 
+class CodeInterpreterConfig(BasePydanticModel):
+    """Code interpreter (JavaScript REPL) settings."""
+
+    # Give the REPL access to the agent's filesystem backend via its `fs` bridge.
+    # Allowed only with the sandbox agent backend (see SupervisorConfig).
+    backend_access: bool = False
+
+
 class SupervisorConfig(BasePydanticModel):
     """Supervisor agent settings."""
 
@@ -339,6 +347,7 @@ class SupervisorConfig(BasePydanticModel):
     system_prompt: str
     checkpointer: CheckpointerConfig = Field(default_factory=CheckpointerConfig)
     backend: AgentBackendConfig = Field(default_factory=AgentBackendConfig)
+    code_interpreter: CodeInterpreterConfig = Field(default_factory=CodeInterpreterConfig)
     skill_bundles: list[SkillBundleConfig] = Field(default_factory=list)
     subagents: list[SubagentConfig] = Field(default_factory=list)
     capabilities: CapabilitiesConfig
@@ -354,6 +363,13 @@ class SupervisorConfig(BasePydanticModel):
     def _check_subagents(self) -> "SupervisorConfig":
         if duplicates := find_duplicates([subagent.name for subagent in self.subagents]):
             msg = f"subagent(s) are defined more than once: {duplicates}"
+            raise ConfigurationError(msg)
+        return self
+
+    @model_validator(mode="after")
+    def _check_code_interpreter_backend_access(self) -> "SupervisorConfig":
+        if self.code_interpreter.backend_access and self.backend.kind is not AgentBackendKind.SANDBOX:
+            msg = "code interpreter backend access requires the sandbox agent backend"
             raise ConfigurationError(msg)
         return self
 

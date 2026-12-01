@@ -17,6 +17,18 @@ supervisor:
 
 **No manual setup is needed on the cluster**: the sandbox runs in raw mode, creating and managing its pod directly through the Kubernetes API with the active `kubectl` kubeconfig. No manifests, controllers, or CRDs are installed on the cluster — the only requirement is a running cluster that `kubectl` can reach (minikube). `./stack.sh up` starts minikube if it is not running, and `./stack.sh down` stops it (both are no-ops when minikube is not installed). Each pod comes with a deny-all NetworkPolicy, and both the pod and the policy are deleted automatically when the agent shuts down, so nothing lingers on the cluster.
 
+## Code interpreter backend access
+
+By default, the code interpreter's REPL has no access to the agent's filesystem backend. `supervisor.code_interpreter.backend_access` gives the REPL an `fs` bridge (read, write, list, stat, and delete) to the backend. It is a config validation error unless the [sandbox backend](#sandbox-backend-kubernetes) is selected, so the REPL can only ever reach the pod's filesystem, never the host:
+
+```yaml
+supervisor:
+  backend:
+    kind: sandbox
+  code_interpreter:
+    backend_access: true
+```
+
 ## Subagents
 
 The supervisor can delegate work to subagents, configured under `supervisor.subagents`. A subagent runs its own system prompt in an isolated context with a small, focused set of capability tools, and returns only its final result to the supervisor — its intermediate tool output stays out of the main conversation:

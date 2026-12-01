@@ -46,6 +46,10 @@ supervisor:
       db_user: agent
       db_password_env_var_name: AGENT_DB_PASSWORD
       schema_name: checkpoints
+  code_interpreter:
+    # Gives the code interpreter's REPL its `fs` bridge to the agent's filesystem backend;
+    # the agent fails at startup unless the sandbox backend (kind: sandbox) is selected.
+    backend_access: false
   # List order is the load order for the agent; the agent fails at startup if two enabled bundles
   # define the same skill name.
   skill_bundles:
