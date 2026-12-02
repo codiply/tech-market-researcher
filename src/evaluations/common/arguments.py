@@ -81,6 +81,7 @@ class EvalsCommandLineArguments(BaseCommandLineArguments):
         )
         parser.add_argument(
             "--record-filter",
+            "--example-filter",
             dest="record_filters",
             action="append",
             default=[],
