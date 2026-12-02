@@ -7,6 +7,7 @@ import os
 import threading
 from collections.abc import Callable, Sequence
 from datetime import datetime, timezone
+from typing import Any
 
 import mlflow
 from mlflow.entities import DatasetRecord
@@ -14,8 +15,8 @@ from mlflow.genai.scorers import Scorer
 from pydantic import Field
 
 from evaluations.common.constants import EVALS_RUN_NAME_PREFIX
+from evaluations.common.conversation import run_conversation
 from evaluations.common.filtering import format_example_list
-from evaluations.common.runtime_context import build_runtime_context
 from evaluations.mlflow.configuration import HarnessConfig, MlflowEvaluationConfig
 from evaluations.mlflow.scorers import build_scorers_list
 from tech_market_researcher.agents.main import TechMarketResearcherAgent, create_agent
@@ -36,11 +37,15 @@ def _find_dataset(client: mlflow.MlflowClient, experiment_id: str, name: str):
 
 async def _predict_fn_for(
     agent: TechMarketResearcherAgent, messages: list[dict[str, str]], context: dict[str, str]
-) -> str:
-    """Run one agent turn for a dataset record and return the final response text."""
-    runtime_context = build_runtime_context(context)
-    result = await agent.ainvoke(messages, runtime_context)
-    return result["messages"][-1].content
+) -> dict[str, Any]:
+    """Run the record's turns as one agent session and return the full transcript.
+
+    The result is the ``{"messages": [transcript]}`` shape: MLflow's built-in scorers parse the
+    last message (the final reply), and the conversation scorers read the whole transcript
+    (see evaluations/mlflow/scorers.py).
+    """
+    result = await run_conversation(agent, {"messages": messages, "context": context})
+    return {"messages": result["conversation"]}
 
 
 def _run_name() -> str:
@@ -119,8 +124,8 @@ def _run_mlflow_harness(
             {"inputs": record.inputs, "expectations": record.expectations} for record in records if record.expectations
         ]
 
-        def predict_fn(messages: list[dict[str, str]], context: dict[str, str]) -> str:
-            """Run one agent turn for a dataset record and return the final response text."""
+        def predict_fn(messages: list[dict[str, str]], context: dict[str, str]) -> dict[str, Any]:
+            """Run the record's turns as one agent session and return the full transcript."""
             # The prediction must run on the agent loop, i.e. the loop the agent was created on,
             # so the coroutine is dispatched there and its result awaited.
             return asyncio.run_coroutine_threadsafe(_predict_fn_for(agent, messages, context), agent_loop).result()

@@ -13,8 +13,8 @@ from phoenix.client.resources.datasets import Dataset
 from pydantic import Field
 
 from evaluations.common.constants import EVALS_RUN_NAME_PREFIX
+from evaluations.common.conversation import run_conversation
 from evaluations.common.filtering import format_example_list
-from evaluations.common.runtime_context import build_runtime_context
 from evaluations.phoenix.configuration import PhoenixEvaluationConfig
 from evaluations.phoenix.evaluators import build_evaluators_list
 from tech_market_researcher.agents.main import TechMarketResearcherAgent, create_agent
@@ -28,13 +28,13 @@ PHOENIX_SERVER_URI_ENV = "PHOENIX_SERVER_URI"
 logger = logging.getLogger(__name__)
 
 
-async def _predict_fn_for(agent: TechMarketResearcherAgent, record_input: Mapping[str, Any]) -> str:
-    """Run one agent turn for a dataset record and return the final response text."""
-    messages = record_input["messages"]
-    context = record_input.get("context", {})
-    runtime_context = build_runtime_context(context)
-    result = await agent.ainvoke(messages, runtime_context)
-    return result["messages"][-1].content
+async def _predict_fn_for(agent: TechMarketResearcherAgent, record_input: Mapping[str, Any]) -> dict[str, Any]:
+    """Run the record's turns as one agent session and return the conversation result.
+
+    The result is ``{"response": <final reply>, "conversation": [<role, content> ...]}``;
+    the evaluators read both places (see the field convention in evaluations/phoenix/evaluators.py).
+    """
+    return await run_conversation(agent, record_input)
 
 
 def _run_name() -> str:
@@ -108,8 +108,8 @@ def phoenix_evaluate(params: PhoenixEvaluateParams) -> None:
         # The checkpointer binds to the loop it is built on, so build the agent on the same loop.
         agent = await create_agent(params.agent_args, params.config_mutations_hooks)
 
-        async def task(record_input: Mapping[str, Any]) -> str:
-            """Run one agent turn for a dataset record and return the final response text."""
+        async def task(record_input: Mapping[str, Any]) -> dict[str, Any]:
+            """Run the record's turns as one agent session and return the conversation result."""
             return await _predict_fn_for(agent, record_input)
 
         client = AsyncClient(base_url=os.environ[PHOENIX_SERVER_URI_ENV].rstrip("/"))

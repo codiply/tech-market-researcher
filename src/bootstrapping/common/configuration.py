@@ -138,6 +138,8 @@ class DatasetFiltersConfig(BasePydanticModel):
     has_expected_facts: bool | None = None
     has_expected_tool_calls: bool | None = None
     has_guidelines: bool | None = None
+    has_multiple_user_turns: bool | None = None
+    has_seeded_history: bool | None = None
     has_source_documents: bool | None = None
 
     @model_validator(mode="after")

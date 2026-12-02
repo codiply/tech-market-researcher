@@ -1,0 +1,115 @@
+"""Multi-turn conversation orchestration shared by the evaluation platforms.
+
+A dataset record holds a conversation in ``input.messages``. The agent replies to every
+*trailing* user message (consecutive user turns at the end with no assistant reply yet);
+everything before them is seeded history, loaded into the conversation thread first. A
+record with one user turn is the existing single-turn case; a record with several user
+turns and no assistant turns is a scripted conversation.
+
+Each turn is sent to the agent in turn, and the agent's checkpointer resumes the
+conversation under the same thread id, so each turn sees the agent's own previous
+replies.
+
+``run_conversation`` returns ``{"response": <final reply>, "conversation": [<role, content> ...]}``:
+the agent's final reply, and the full transcript — seeded history plus every user turn and the
+agent's reply to it, in order.
+"""
+
+import logging
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+from evaluations.common.runtime_context import build_runtime_context
+from tech_market_researcher.agents.main import TechMarketResearcherAgent
+from tech_market_researcher.core.common import BasePydanticModel
+from tech_market_researcher.core.constants import ASSISTANT_ROLE, ROLE_KEY, USER_ROLE
+
+logger = logging.getLogger(__name__)
+
+
+class MessageSplit(BasePydanticModel):
+    """A record's messages split into the seeded history and the trailing user turns to run."""
+
+    history: list[dict[str, str]]
+    turns: list[dict[str, str]]
+
+
+def split_record(messages: Sequence[dict[str, str]]) -> MessageSplit:
+    """Split a record's messages into seeded history and the trailing user turns to run.
+
+    The history is every message before the last block of consecutive user turns; the
+    turns are that block. Raises ValueError for empty records, unknown roles, or records
+    whose last message is an assistant turn (nothing left to answer).
+    """
+    if not messages:
+        raise ValueError("A record must contain at least one message.")
+    for message in messages:
+        if message.get(ROLE_KEY) not in (USER_ROLE, ASSISTANT_ROLE):
+            raise ValueError(f"Unknown message role: {message.get(ROLE_KEY)!r}.")
+    if messages[-1].get(ROLE_KEY) != USER_ROLE:
+        raise ValueError("A record must end with a user turn; an assistant turn has nothing to answer.")
+    # The index of the first turn message, i.e. the end of the seeded history.
+    first_turn_index = len(messages)
+    while first_turn_index > 0 and messages[first_turn_index - 1].get(ROLE_KEY) == USER_ROLE:
+        first_turn_index -= 1
+    return MessageSplit(history=list(messages[:first_turn_index]), turns=list(messages[first_turn_index:]))
+
+
+async def run_conversation(agent: TechMarketResearcherAgent, conversation_input: Mapping[str, Any]) -> dict[str, Any]:
+    """Run the record's conversation and return the result.
+
+    The seeded history and every trailing user turn share one runtime context, so the
+    checkpointer keeps the conversation in a single thread: the first agent call receives
+    history plus the first turn, and later calls receive one turn each. Multi-turn
+    correctness depends on the checkpointer, so an agent without one fails fast here
+    instead of silently answering every turn statelessly.
+    """
+    if agent.checkpointer is None:
+        raise ValueError(
+            "The agent has no checkpointer, so multi-turn conversations cannot resume their "
+            "prior turns; enable a checkpointer backend (supervisor.checkpointer) before running "
+            "evaluations."
+        )
+    messages = conversation_input.get("messages", [])
+    split = split_record(messages)
+    logger.info("Running a conversation of %d turn(s) with %d seeded message(s).", len(split.turns), len(split.history))
+    runtime_context = build_runtime_context(conversation_input.get("context", {}))
+    conversation: list[dict[str, str]] = [dict(message) for message in split.history]
+    response = ""
+    for position, turn in enumerate(split.turns):
+        prefix = split.history if position == 0 else []
+        result = await agent.ainvoke([*prefix, turn], runtime_context)
+        content = result["messages"][-1].content
+        response = content if isinstance(content, str) else str(content)
+        conversation.append({ROLE_KEY: USER_ROLE, "content": turn["content"]})
+        conversation.append({ROLE_KEY: ASSISTANT_ROLE, "content": response})
+    return {"response": response, "conversation": conversation}
+
+
+def is_conversation_record(messages: Sequence[dict[str, str]]) -> bool:
+    """True when the record needs conversation-level evaluation.
+
+    I.e. it exercises the ``has_multiple_user_turns`` or ``has_seeded_history`` record
+    shape dimensions: more than one user turn, or a scripted assistant turn in the history.
+    """
+    roles = [message.get(ROLE_KEY) for message in messages]
+    return sum(role == USER_ROLE for role in roles) > 1 or any(role == ASSISTANT_ROLE for role in roles)
+
+
+def final_response(output: Any) -> str:
+    """Return the agent's final reply from a predict output (dict) or a plain string."""
+    if isinstance(output, Mapping):
+        return str(output.get("response") or "")
+    return str(output or "")
+
+
+def conversation_messages(output: Any) -> list[dict[str, str]]:
+    """Return the live transcript stored in a dict predict output; empty for plain strings."""
+    if isinstance(output, Mapping):
+        return output.get("conversation") or []
+    return []
+
+
+def render_conversation(messages: list[dict[str, str]]) -> str:
+    """Render a transcript as a plain-text ``role: content`` exchange, one message per line."""
+    return "\n".join(f"{message[ROLE_KEY]}: {message['content']}" for message in messages)

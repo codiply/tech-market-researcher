@@ -129,6 +129,7 @@ flowchart LR
 The evaluation code runs the agent over an evaluation dataset and scores each record with an LLM judge that also goes through the AI Gateway.
 
 - Two platforms are supported: **MLflow** (datasets and results live in MLflow) and **Phoenix** (datasets and results are stored as a Phoenix experiment in Phoenix).
+- A record's `input.messages` is a conversation: the trailing consecutive user turns are sent to the agent in order (one checkpointer session per record), and any earlier user/assistant turns are seeded as history. The platforms store the resulting transcript as the record output, so response-level evaluators see the final reply and conversation-level evaluators/scorers (e.g. `completeness`/`user_friction` on Phoenix, `conversation_guidelines` on MLflow) judge the full exchange.
 - When the agent is run from the evaluations, its web page index points at the dedicated `chroma_evals` Chroma instance instead of the main one, so evaluation runs do not pollute the agent's own index (see Evals vector store isolation).
 
 ### Supporting services
@@ -240,7 +241,7 @@ Developers iterating on the agent need quick feedback loops, but running the ful
 
 We therefore provision a small sample dataset alongside the full one, built from the same source records. The approach:
 
-- The loader considers a fixed, extensible list of **record shape dimensions** a record can have — currently whether it carries an expected response, expected facts, expected tool calls, guidelines, or source documents.
+- The loader considers a fixed, extensible list of **record shape dimensions** a record can have — currently whether it carries an expected response, expected facts, expected tool calls, guidelines, source documents, multiple user turns, or seeded assistant history.
 - A dimension exists only for a record field that some evaluator or scorer consumes, so the sample guarantees every evaluator or scorer has at least one record to work with. A record field no evaluator or scorer reads (e.g. tags, input context) gets no dimension.
 - For every record shape dimension, it selects a *desired* number of records exercising it, reusing records already selected for another dimension.
 - It keeps the distinct union of all selections, so one record can count toward several dimensions.
@@ -265,6 +266,7 @@ Applicability criterion per scorer (MLflow built-in names):
 | Scorer | Applicability criterion |
 | --- | --- |
 | `completeness` | Always applicable. |
+| `conversation_guidelines` | Applicable when the record carries `guidelines` expectations and is a conversation record (more than one user turn, or a seeded assistant reply). |
 | `correctness` | Applicable when the record carries an `expected_response` or `expected_facts` expectation. |
 | `equivalence` | Applicable when the record carries an `expected_response` expectation. |
 | `expectations_guidelines` | Applicable when the record carries `guidelines` expectations. |

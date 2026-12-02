@@ -26,6 +26,7 @@ from mlflow.genai.scorers import (
 )
 from mlflow.genai.utils.trace_utils import parse_inputs_to_str, parse_outputs_to_str
 
+from evaluations.common.conversation import is_conversation_record, render_conversation
 from evaluations.common.fields import get_field, get_field_list
 from evaluations.common.filtering import format_example_list, matches_any_pattern
 from evaluations.mlflow.configuration import BaseScorerConfig, MlflowEvaluationConfig
@@ -54,6 +55,7 @@ class ScorerType(str, Enum):
     """The scorer types; one per entry of the `scorers` config."""
 
     COMPLETENESS = "completeness"
+    CONVERSATION_GUIDELINES = "conversation_guidelines"
     CORRECTNESS = "correctness"
     EQUIVALENCE = "equivalence"
     EXPECTATIONS_GUIDELINES = "expectations_guidelines"
@@ -214,6 +216,47 @@ def _build_completeness_scorers(config: MlflowEvaluationConfig) -> list[Scorer]:
             _always_applicable,
         )
     ]
+
+
+def _build_conversation_guidelines_scorers(config: MlflowEvaluationConfig) -> list[Scorer]:
+    """Build the `conversation_guidelines` scorer(s), if enabled.
+    Judges the full multi-turn conversation (every user turn and every agent reply) against
+    the record's guidelines. Applies only to records that exercise the conversation record
+    shape dimensions (``has_multiple_user_turns`` or ``has_seeded_history``): single-turn
+    records are already judged on the final reply by the response-level scorers.
+    """
+    scorer_config = config.scorers.conversation_guidelines
+    if not scorer_config.enabled:
+        return []
+    question = (
+        "Does the conversation as a whole follow every provided guideline, considering every "
+        "reply the agent gave rather than only the final one?\n"
+        "<guidelines>\n{{guidelines}}\n</guidelines>\n"
+        "<conversation>\n{{conversation}}\n</conversation>\n"
+        "Answer no if any agent reply in the conversation violates a guideline."
+    )
+
+    @scorer(
+        name="conversation_guidelines",
+        description="Scores whether the full multi-turn conversation follows the record's guidelines.",
+        timeout=SCORER_TIMEOUT_SECONDS,
+    )
+    def conversation_guidelines(inputs=None, outputs=None, expectations=None, _trace=None):
+        if not _has_expectation(expectations, "guidelines"):
+            return NOT_APPLICABLE
+        if not is_conversation_record(get_field(inputs, "messages") or []):
+            return NOT_APPLICABLE
+        messages = outputs.get("messages", []) if isinstance(outputs, dict) else []
+        guidelines = "\n".join(f"- {guideline}" for guideline in get_field_list(expectations, "guidelines"))
+        feedback = meets_guidelines(
+            guidelines=[question],
+            context={"guidelines": guidelines, "conversation": render_conversation(messages)},
+            name="conversation_guidelines",
+            model=_judge_model(config, scorer_config),
+        )
+        return str(feedback.value)
+
+    return [conversation_guidelines]
 
 
 def _build_correctness_scorers(config: MlflowEvaluationConfig) -> list[Scorer]:
@@ -475,6 +518,7 @@ def _build_tool_call_efficiency_scorers(config: MlflowEvaluationConfig) -> list[
 # The scorers builder per scorer type, referenced by name. Keep these in alphabetical order.
 _SCORERS_BUILDERS: dict[ScorerType, ScorersBuilder] = {
     ScorerType.COMPLETENESS: _build_completeness_scorers,
+    ScorerType.CONVERSATION_GUIDELINES: _build_conversation_guidelines_scorers,
     ScorerType.CORRECTNESS: _build_correctness_scorers,
     ScorerType.EQUIVALENCE: _build_equivalence_scorers,
     ScorerType.EXPECTATIONS_GUIDELINES: _build_expectations_guidelines_scorers,

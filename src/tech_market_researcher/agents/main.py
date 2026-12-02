@@ -52,6 +52,11 @@ class TechMarketResearcherAgent:
         self._environment = environment
         self._async_releasable_resources = tuple(async_releasable_resources)
 
+    @property
+    def checkpointer(self) -> Any:
+        """The wrapped graph's conversation checkpointer (None if the graph has none)."""
+        return self._agent.checkpointer
+
     async def ainvoke(
         self,
         messages: list[dict[str, str]],

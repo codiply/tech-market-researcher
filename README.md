@@ -66,7 +66,7 @@ Starts a [Textual](https://github.com/Textualize/textual) chat web UI for the ag
 ```bash
 uv run evals
 ```
-Runs the agent against an evaluation dataset; each record is scored by the configured evaluators — LLM judges served through the AI Gateway, plus platform-specific code evaluators (e.g. exact match and regex checks on Phoenix). The platform is selected with `--platform`: with `mlflow` (default) the results are stored as MLflow evaluation runs under the dataset's experiment, and with `phoenix` they are stored as a Phoenix experiment attached to the dataset. Requires the docker compose stack to be running and the dataset to have been bootstrapped. After each run, the evals code deletes the vector-store collections the agent created during the run, so the evals database stays clean between runs.
+Runs the agent against an evaluation dataset; each record is scored by the configured evaluators — LLM judges served through the AI Gateway, plus platform-specific code evaluators (e.g. exact match and regex checks on Phoenix). Records may span several user turns: the evals run them as one conversation per record, and conversation-level evaluators (e.g. `completeness`/`user_friction` on Phoenix, `conversation_guidelines` on MLflow) judge the full transcript. The platform is selected with `--platform`: with `mlflow` (default) the results are stored as MLflow evaluation runs under the dataset's experiment, and with `phoenix` they are stored as a Phoenix experiment attached to the dataset. Requires the docker compose stack to be running and the dataset to have been bootstrapped. After each run, the evals code deletes the vector-store collections the agent created during the run, so the evals database stays clean between runs.
 
 Flags:
 

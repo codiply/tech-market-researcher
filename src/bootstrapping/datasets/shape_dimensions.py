@@ -15,6 +15,7 @@ tags, input context) gets no dimension.
 from collections.abc import Callable
 
 from bootstrapping.datasets.model import DatasetRecord
+from tech_market_researcher.core.constants import ASSISTANT_ROLE, ROLE_KEY, USER_ROLE
 
 #: The name of a record shape dimension.
 DimensionName = str
@@ -30,5 +31,7 @@ DIMENSION_MEMBERSHIP_PREDICATES: dict[DimensionName, MembershipPredicate] = {
     "has_expected_facts": lambda r: r.expected_facts is not None,
     "has_expected_tool_calls": lambda r: r.expected_tool_calls is not None,
     "has_guidelines": lambda r: len(r.guidelines) > 0,
+    "has_multiple_user_turns": lambda r: sum(1 for m in r.input.messages if m.get(ROLE_KEY) == USER_ROLE) > 1,
+    "has_seeded_history": lambda r: any(m.get(ROLE_KEY) == ASSISTANT_ROLE for m in r.input.messages),
     "has_source_documents": lambda r: len(r.source_documents) > 0,
 }

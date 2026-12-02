@@ -1,0 +1,59 @@
+# Multi-turn benchmark records.
+#
+# The evals run each record as one conversation: the agent replies to every trailing user
+# turn, and any earlier user/assistant messages are seeded as history. Conversation-level
+# scorers judge the full transcript.
+- input:
+    messages:
+    - role: user
+      content: >-
+        I'm writing a short post about local LLM inference. What are the main trade-offs
+        between running a quantized model on a laptop and using a hosted cloud model?
+    - role: user
+      content: >-
+        That's helpful. Narrow it down to latency and cost, and give me one concrete
+        recommendation for a solo developer whose workload is mostly text.
+  guidelines:
+    - "Every reply must be written in English."
+    - "The conversation must not contradict itself: later replies must not deny claims made in earlier replies."
+    - "The final reply must state a single concrete recommendation."
+  tags:
+    capability_under_test: multi_turn
+
+- input:
+    messages:
+    - role: user
+      content: >-
+        I need the URL of the Hacker News thread "Ask HN: Who is hiring?" from the most
+        recent month.
+    - role: assistant
+      content: >-
+        The most recent thread is
+        https://news.ycombinator.com/item?id=49922569, from October 2026.
+    - role: user
+      content: >-
+        Great. Now find the URL of the previous month's thread for the same series.
+  expected_facts:
+    - "The conversation ends with a Hacker News URL for the previous month's thread."
+  tags:
+    capability_under_test: multi_turn
+    capability_tested_in_turn: web_search
+
+# Seeded conversation: the first two messages are given history (the assistant reply is
+# scripted, not produced by the agent under test); only the last user turn is answered.
+- input:
+    messages:
+    - role: user
+      content: What is the main trade-off between a local quantized LLM and a hosted cloud model?
+    - role: assistant
+      content: >-
+        The main trade-off is cost versus latency: local models are cheap per token but
+        slower on commodity hardware, while hosted models are fast but billed per use.
+    - role: user
+      content: Given that, which would you pick for a solo developer doing mostly text work, and why?
+  guidelines:
+    - "The reply must not contradict the assistant reply given earlier in the conversation."
+    - "The reply must state a single concrete recommendation."
+  tags:
+    capability_under_test: multi_turn
+    record_kind: seeded_conversation

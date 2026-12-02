@@ -3,9 +3,10 @@
 import asyncio
 import logging
 import os
+import re
 from collections.abc import Mapping, Sequence
 from enum import Enum
-from typing import Any, Callable, cast
+from typing import Any, Callable
 
 from opentelemetry.trace import Tracer
 from phoenix.client.resources.experiments.evaluators import create_evaluator
@@ -20,7 +21,6 @@ from phoenix.evals.metrics import (
     CorrectnessEvaluator,
     FaithfulnessEvaluator,
     HallucinationEvaluator,
-    MatchesRegex,
     PiiDetectionEvaluator,
     RefusalEvaluator,
     ToxicityEvaluator,
@@ -28,6 +28,7 @@ from phoenix.evals.metrics import (
 )
 from pydantic import BaseModel, Field
 
+from evaluations.common.conversation import conversation_messages, final_response, render_conversation
 from evaluations.common.fields import get_field, get_field_list
 from evaluations.common.filtering import format_example_list, matches_any_pattern
 from evaluations.phoenix.configuration import BaseEvaluatorConfig, PhoenixEvaluationConfig
@@ -124,9 +125,23 @@ def _record_transcript(input: Mapping[str, Any]) -> str:  # pylint: disable=rede
     return "\n".join(f"{message['role']}: {message['content']}" for message in input.get("messages", []))
 
 
-def _conversation(input: Mapping[str, Any], output: Any = "") -> str:  # pylint: disable=redefined-builtin
-    """Render the record's conversation plus the agent's answer as a plain-text transcript."""
-    return f"{_record_transcript(input)}\nassistant: {output}"
+def _conversation(
+    input: Mapping[str, Any] | None = None,  # pylint: disable=redefined-builtin
+    output: Any = "",
+    task_output: Any = "",
+) -> str:
+    """Render the full conversation as a plain-text transcript.
+
+    Uses the live transcript (the record's user turns plus the agent's own replies, in order)
+    stored in the task output when present; falls back to the record's scripted turns plus
+    the final reply for plain-string outputs.
+    """
+    messages = conversation_messages(task_output)
+    if not messages:
+        messages = [dict(message) for message in (input or {}).get("messages", [])]
+        if output:
+            messages.append({"role": "assistant", "content": final_response(output)})
+    return render_conversation(messages)
 
 
 def _source_documents(metadata: Mapping[str, Any] | None = None) -> str:
@@ -313,8 +328,11 @@ def _bind(
     ) -> list[ExperimentEvaluation]:
         if not applicable(input=input, output=output, expected=expected, metadata=metadata):
             return []
+        # `output` carries the agent's final reply (the task output is a conversation dict);
+        # `task_output` keeps the raw task output so extractors can read the live transcript.
         eval_input: dict[str, Any] = {
-            "output": output,
+            "output": final_response(output),
+            "task_output": output,
             "expected": expected,
             "metadata": metadata,
             "input": input,
@@ -419,7 +437,19 @@ def _build_matches_regex_evaluators(config: PhoenixEvaluationConfig) -> list[Cli
         return []
     if not evaluator_config.pattern:
         raise ValueError("The `matches_regex` evaluator is enabled but has no `pattern`.")
-    return [cast("ClientEvaluator", MatchesRegex(pattern=evaluator_config.pattern))]
+
+    async def matches_regex(output: Any = "", **_kwargs: Any) -> list[ExperimentEvaluation]:
+        """Match the agent's final reply against the configured pattern."""
+        matched = re.search(evaluator_config.pattern, final_response(output)) is not None
+        return [
+            ExperimentEvaluation(
+                name="matches_regex",
+                score=1.0 if matched else 0.0,
+                label="matched" if matched else "no_match",
+            )
+        ]
+
+    return [create_evaluator(kind="CODE", name="matches_regex")(matches_regex)]
 
 
 def _build_pii_detection_evaluators(config: PhoenixEvaluationConfig) -> list[ClientEvaluator]:

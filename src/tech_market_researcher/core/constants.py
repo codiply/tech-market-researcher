@@ -55,6 +55,11 @@ AGENT_CHECKPOINT_USER_ID_METADATA_KEY = "tech_market_researcher.user_id"
 DEFAULT_USER_ID = "codiply"
 DEFAULT_TIME_ZONE = "Europe/Madrid"
 
+# Roles of the messages in a conversation (dataset records and agent transcripts).
+ROLE_KEY = "role"
+USER_ROLE = "user"
+ASSISTANT_ROLE = "assistant"
+
 # Postgres identifiers are capped at 63 bytes, and schema names are interpolated
 # into DDL, so they must be plain identifiers within that limit.
 POSTGRES_SCHEMA_NAME_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")
