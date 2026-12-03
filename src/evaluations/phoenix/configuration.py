@@ -52,6 +52,7 @@ class EvaluatorsConfig(BasePydanticModel):
     pii_detection: BaseEvaluatorConfig
     refusal: BaseEvaluatorConfig
     toxicity: BaseEvaluatorConfig
+    task_success: BaseEvaluatorConfig = BaseEvaluatorConfig()
     user_friction: BaseEvaluatorConfig
 
 

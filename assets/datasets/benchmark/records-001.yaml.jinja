@@ -6,7 +6,7 @@
     context:
       time_zone: {{ time_zone }}
   guidelines:
-  - The response must contain the string `({{ time_zone }})`.
+  - The response must state the current date and time in the {{ time_zone }} timezone.
   expected_tool_calls:
   - name: current_datetime
   tags:

@@ -257,6 +257,7 @@ Sampled records keep their original ids from the full dataset, so sample runs an
 - For each scorer we therefore define an **applicability criterion**, evaluated per record *after* the agent has produced its output, so it can inspect the record's inputs, the agent's response, and the trace.
 - Most criteria are static checks (an expectation field present, a RETRIEVER span in the trace, or always applicable).
 - For a few scorers an **LLM judge** decides applicability from the record's input and response, because the scorer's built-in semantics only hold for a subset of the records.
+- Every quality scorer additionally requires the record to have an agent response to judge: a record whose evaluation task (the agent run) failed has no response, so the quality scorers record `not_applicable` for it. The `task_success` scorer is the exception: it runs on every record and scores whether the agent run produced a response, so its mean is the task success rate.
 
 - When a scorer is not applicable to a record, we return a hard-coded answer that is neither `yes` nor `no` (`not_applicable`).
 - MLflow logs it per record but excludes non-`yes`/`no` values from the aggregated run metrics, so the recorded mean covers applicable records only instead of being diluted by records the scorer cannot judge.
@@ -278,7 +279,8 @@ Applicability criterion per scorer (MLflow built-in names):
 | `retrieval_sufficiency` | Applicable only when the trace contains at least one RETRIEVER span. |
 | `safety` | Always applicable. |
 | `source_document_groundedness` | Applicable when the record carries `source_documents` expectations. |
-| `summarization` | A judge decides whether the request asks the agent to summarize source content provided in the request. |
+| `summarization` | A judge decides whether the request asks the agent to summarize or condense source content provided in the request itself (a lookup or question where the agent must find the content is not applicable). |
+| `task_success` | Always applicable. Scores 1.0/0.0 whether the agent run produced a response; its mean is the task success rate. |
 | `tool_call_correctness` | Always applicable. |
 | `tool_call_efficiency` | Always applicable. |
 
@@ -288,8 +290,9 @@ Applicability criterion per scorer (MLflow built-in names):
 - Phoenix differs from MLflow in that every logged evaluation counts toward the experiment mean and there is no `not_applicable` value to exclude from aggregation.
 - The mechanism is therefore the inverse: a record the evaluator cannot judge must log **no evaluation at all**, so the mean covers applicable records only.
 
-- Each evaluator is therefore built with an **applicability criterion** (in `src/evaluations/phoenix/evaluators.py`), evaluated per record against the example fields the evaluators read; the criterion is met when the corresponding field is present and non-empty.
+- Each evaluator is therefore built with an **applicability criterion** (in `src/evaluations/phoenix/evaluators.py`), evaluated per record against the example fields the evaluators read; the criterion is met when the corresponding field is present and non-empty (`user_friction` instead checks the record's message structure, as noted below).
 - Phoenix criteria are static field checks (the example fields are known ahead of the run); unlike MLflow, no judge decides applicability.
+- Every evaluator other than `task_success` additionally requires the task to have produced an output. Phoenix runs the evaluators on a failed task run (whose output is `None`) as well, and judging a missing response would log a vacuous failure, so a failed run is inapplicable for those evaluators and logs no evaluation from them. `task_success` is the exception: it runs on every run and scores 1.0/0.0 whether the task produced an output, so its mean is the task success rate.
 
 Field convention:
 
@@ -313,7 +316,12 @@ Applicability criterion per evaluator:
 | `pii_detection` | Always applicable. |
 | `refusal` | Always applicable. |
 | `toxicity` | Always applicable. |
-| `user_friction` | Always applicable. |
+| `task_success` | Always applicable. Scores 1.0/0.0 whether the agent run produced a response; its mean is the task success rate. |
+| `user_friction` | Applicable only to multi-turn records (two or more user messages); a single-turn record has no assistant behavior to react to. |
+
+The `correctness` and `conciseness` evaluators use custom judge prompts rather than Phoenix's built-ins: the built-ins grade the response against the judge model's own world knowledge, which predates the scenario and overrules the record's ground truth, and they cannot see the record's guidelines, so they score as verbose exactly the content the guidelines require.
+
+Phoenix records a raised evaluator exception as an evaluation error, but an evaluation that keeps timing out past its retries is dropped without any record. The runner therefore re-derives, from each record's applicability, which evaluations were supposed to be logged, and logs an error listing anything missing. Task runs whose task failed are reported in a separate log line with their count, since the failure is already recorded on the run itself.
 
 ### Evals vector store isolation
 

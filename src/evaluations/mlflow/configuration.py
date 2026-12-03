@@ -76,6 +76,7 @@ class ScorersConfig(BasePydanticModel):
     safety: BaseScorerConfig
     source_document_groundedness: BaseScorerConfig
     summarization: BaseScorerConfig
+    task_success: BaseScorerConfig = BaseScorerConfig()
     tool_call_correctness: ToolCallCorrectnessScorerConfig
     tool_call_efficiency: BaseScorerConfig
 

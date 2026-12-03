@@ -17,8 +17,6 @@ from phoenix.evals.llm import LLM, PromptLike
 from phoenix.evals.llm.types import ObjectGenerationMethod
 from phoenix.evals.metrics import (
     CompletenessEvaluator,
-    ConcisenessEvaluator,
-    CorrectnessEvaluator,
     FaithfulnessEvaluator,
     HallucinationEvaluator,
     PiiDetectionEvaluator,
@@ -154,6 +152,30 @@ def _guidelines(metadata: Mapping[str, Any] | None = None) -> str:
     return "\n".join(f"- {guideline}" for guideline in get_field_list(metadata, "guidelines"))
 
 
+def _conversation_before_last_user(input: Mapping[str, Any] | None = None) -> str:  # pylint: disable=redefined-builtin
+    """Render the record's messages before the last user turn as a plain-text transcript."""
+    messages = (input or {}).get("messages", [])
+    last_user_index = -1
+    for index, message in enumerate(messages):
+        if message.get("role") == "user":
+            last_user_index = index
+    if last_user_index < 0:
+        return ""
+    return "\n".join(f"{message['role']}: {message['content']}" for message in messages[:last_user_index])
+
+
+def _record_grounding(
+    input: Mapping[str, Any] | None = None,  # pylint: disable=redefined-builtin
+    metadata: Mapping[str, Any] | None = None,
+) -> str:
+    """Render the record's transcript plus its source documents as the assistant's grounding."""
+    transcript = _record_transcript(input or {})
+    documents = _source_documents(metadata)
+    if documents:
+        return f"{transcript}\n\nSource documents:\n{documents}"
+    return transcript
+
+
 def _expected_response(expected: Mapping[str, Any] | None = None) -> str:
     """Return the record's expected response as a string."""
     return str(get_field(expected, "expected_response") or "")
@@ -191,6 +213,16 @@ def _any_metadata_field(*fields: str) -> ApplicabilityFunction:
 
     def applicable(metadata=None, **_kwargs: Any) -> bool:
         return any(bool(get_field(metadata, field)) for field in fields)
+
+    return applicable
+
+
+def _multi_user_turns() -> ApplicabilityFunction:
+    """Return an applicability function that is true when the record has more than one user turn."""
+
+    def applicable(input=None, **_kwargs: Any) -> bool:  # pylint: disable=redefined-builtin
+        messages = (input or {}).get("messages", [])
+        return sum(1 for message in messages if message.get("role") == "user") >= 2
 
     return applicable
 
@@ -282,6 +314,67 @@ NOT_FOLLOWED - The response violates at least one provided guideline.
 </data>
 
 Does the response follow every provided guideline (followed), or does it violate at least one (not_followed)?"""
+# Custom judge prompt, not Phoenix's built-in `correctness`: the built-in grades the response
+# against the judge model's own world knowledge, which predates the scenario and overrules the
+# record's ground truth (e.g. flagging an exact-match answer because its 2026 date looks "in the
+# future"). This prompt grades against the record's expected data only.
+CORRECTNESS_PROMPT = """You are an expert evaluator checking whether the response is correct with
+respect to the record's expected data.
+
+<rubric>
+CORRECT - Every claim in the response that the expected data covers matches it, and the response contradicts none of it.
+
+INCORRECT - The response contradicts the expected response or facts, or states something the expected data rules out.
+</rubric>
+Treat the expected data as ground truth and judge only against it. Do not use your own knowledge
+of current events, prices, or identifiers to overrule it: your training data may predate the
+scenario, so a claim your own knowledge cannot confirm is not incorrect by itself. If an expected
+section is empty, ignore it.
+
+<data>
+<query>
+{{input}}
+</query>
+<expected_response>
+{{expected_response}}
+</expected_response>
+<expected_facts>
+{{expected_facts}}
+</expected_facts>
+<response>
+{{output}}
+</response>
+</data>
+
+Is the response correct with respect to the expected data (correct), or does it contradict or fail
+it (incorrect)?"""
+# Custom judge prompt, not Phoenix's built-in `conciseness`: the built-in cannot see the
+# record's guidelines, so it scores as verbose exactly the content the guidelines require (e.g.
+# the timezone strings the date/time records must contain).
+CONCISENESS_PROMPT = """You are an expert evaluator checking whether the response is concise.
+
+<rubric>
+CONCISE - The response contains only the information the user requested, plus any content the guidelines require.
+
+VERBOSE - The response includes information beyond what the user requested and the guidelines require.
+</rubric>
+Treat content the guidelines require as necessary, never verbose. If no guidelines are provided,
+ignore the guidelines section.
+
+<data>
+<query>
+{{input}}
+</query>
+<guidelines>
+{{guidelines}}
+</guidelines>
+<response>
+{{output}}
+</response>
+</data>
+
+Does the response contain only the requested and required information (concise), or does it
+include unnecessary information (verbose)?"""
 
 
 def _custom_evaluator(
@@ -304,7 +397,7 @@ def _custom_evaluator(
 EvaluatorBuilder = Callable[[PhoenixEvaluationConfig], list[ClientEvaluator]]
 
 
-def _bind(
+def _bind_evaluator(
     evaluator: Evaluator,
     mapping: dict,
     applicable: ApplicabilityFunction = _always_applicable,
@@ -312,11 +405,27 @@ def _bind(
     """Bind an evaluator's prompt fields to record extractors and apply its applicability gate.
 
     A non-applicable record produces no evaluation, so the experiment mean covers applicable
-    records only. The returned client evaluator delegates to the inner evaluator's dict-style
-    ``async_evaluate``, which keeps its bound input mapping and tracing.
+    records only. The gate additionally requires the task to have produced an output: Phoenix
+    runs the evaluators on a failed task run (whose output is None) as well, and judging a
+    missing response would record a vacuous failure toward the experiment mean. The returned
+    client evaluator delegates to the inner evaluator's dict-style ``async_evaluate``, which
+    keeps its bound input mapping and tracing.
     """
     evaluator.bind(mapping)
     kind = "LLM" if evaluator.kind == "llm" else "CODE"
+
+    def should_evaluate(  # pylint: disable-next=redefined-builtin
+        input=None,
+        output=None,
+        expected=None,
+        metadata=None,
+        **_kwargs: Any,
+    ) -> bool:
+        """Return whether the record gets an evaluation: the task must have produced an output, and
+        it must pass the evaluator's applicability gate. Failed task runs (output is None) are
+        never judged, so a missing response does not record a vacuous failure.
+        """
+        return output is not None and applicable(input=input, output=output, expected=expected, metadata=metadata)
 
     async def eval_record(
         output=None,
@@ -326,7 +435,7 @@ def _bind(
         input=None,
         **_kwargs,
     ) -> list[ExperimentEvaluation]:
-        if not applicable(input=input, output=output, expected=expected, metadata=metadata):
+        if not should_evaluate(input=input, output=output, expected=expected, metadata=metadata):
             return []
         # `output` carries the agent's final reply (the task output is a conversation dict);
         # `task_output` keeps the raw task output so extractors can read the live transcript.
@@ -338,9 +447,20 @@ def _bind(
             "input": input,
             **_kwargs,
         }
-        return [_score_to_evaluation(score) for score in await evaluator.async_evaluate(eval_input)]
+        try:
+            scores = await evaluator.async_evaluate(eval_input)
+        except Exception:
+            # The client records the exception as the evaluation's error; log it here too so the
+            # failure is diagnosable from the evaluation log, not only the experiment record.
+            logger.error("Evaluator %s failed on a record; the experiment records the error.", evaluator.name)
+            raise
+        return [_score_to_evaluation(score) for score in scores]
 
-    return create_evaluator(kind=kind, name=evaluator.name)(eval_record)
+    wrapped = create_evaluator(kind=kind, name=evaluator.name)(eval_record)
+    # Carry the applicability gate on the client evaluator so the post-run result check can
+    # re-derive which evaluations each record was supposed to get.
+    setattr(wrapped, "applicable", should_evaluate)
+    return wrapped
 
 
 def _build_completeness_evaluators(config: PhoenixEvaluationConfig) -> list[ClientEvaluator]:
@@ -348,23 +468,45 @@ def _build_completeness_evaluators(config: PhoenixEvaluationConfig) -> list[Clie
     if not config.evaluators.completeness.enabled:
         return []
     evaluator = CompletenessEvaluator(llm=_judge_llm(config, config.evaluators.completeness))
-    return [_bind(evaluator, {"conversation": _conversation})]
+    return [_bind_evaluator(evaluator, {"conversation": _conversation})]
 
 
 def _build_conciseness_evaluators(config: PhoenixEvaluationConfig) -> list[ClientEvaluator]:
     """Build the `conciseness` evaluator(s), if enabled."""
     if not config.evaluators.conciseness.enabled:
         return []
-    evaluator = ConcisenessEvaluator(llm=_judge_llm(config, config.evaluators.conciseness))
-    return [_bind(evaluator, {"input": _user_message})]
+    evaluator = _custom_evaluator(
+        config,
+        "conciseness",
+        CONCISENESS_PROMPT,
+        {"concise": 1.0, "verbose": 0.0},
+        config.evaluators.conciseness,
+    )
+    return [_bind_evaluator(evaluator, {"input": _user_message, "guidelines": _guidelines})]
 
 
 def _build_correctness_evaluators(config: PhoenixEvaluationConfig) -> list[ClientEvaluator]:
     """Build the `correctness` evaluator(s), if enabled."""
     if not config.evaluators.correctness.enabled:
         return []
-    evaluator = CorrectnessEvaluator(llm=_judge_llm(config, config.evaluators.correctness))
-    return [_bind(evaluator, {"input": _user_message}, _any_expected_field("expected_response", "expected_facts"))]
+    evaluator = _custom_evaluator(
+        config,
+        "correctness",
+        CORRECTNESS_PROMPT,
+        {"correct": 1.0, "incorrect": 0.0},
+        config.evaluators.correctness,
+    )
+    return [
+        _bind_evaluator(
+            evaluator,
+            {
+                "input": _user_message,
+                "expected_response": _expected_response,
+                "expected_facts": _expected_facts,
+            },
+            _any_expected_field("expected_response", "expected_facts"),
+        )
+    ]
 
 
 def _build_expected_facts_evaluators(config: PhoenixEvaluationConfig) -> list[ClientEvaluator]:
@@ -379,7 +521,7 @@ def _build_expected_facts_evaluators(config: PhoenixEvaluationConfig) -> list[Cl
         config.evaluators.expected_facts,
     )
     return [
-        _bind(
+        _bind_evaluator(
             evaluator,
             {"input": _user_message, "expected_facts": _expected_facts},
             _any_expected_field("expected_facts"),
@@ -391,7 +533,11 @@ def _build_exact_match_evaluators(config: PhoenixEvaluationConfig) -> list[Clien
     """Build the `exact_match` code evaluator(s), if enabled. No judge LLM is needed."""
     if not config.evaluators.exact_match.enabled:
         return []
-    return [_bind(ExactMatchEvaluator(), {"expected": _expected_response}, _any_expected_field("expected_response"))]
+    return [
+        _bind_evaluator(
+            ExactMatchEvaluator(), {"expected": _expected_response}, _any_expected_field("expected_response")
+        )
+    ]
 
 
 def _build_faithfulness_evaluators(config: PhoenixEvaluationConfig) -> list[ClientEvaluator]:
@@ -400,7 +546,7 @@ def _build_faithfulness_evaluators(config: PhoenixEvaluationConfig) -> list[Clie
         return []
     evaluator = FaithfulnessEvaluator(llm=_judge_llm(config, config.evaluators.faithfulness))
     return [
-        _bind(
+        _bind_evaluator(
             evaluator, {"input": _user_message, "context": _source_documents}, _any_metadata_field("source_documents")
         )
     ]
@@ -417,7 +563,11 @@ def _build_guidelines_evaluators(config: PhoenixEvaluationConfig) -> list[Client
         {"followed": 1.0, "not_followed": 0.0},
         config.evaluators.guidelines,
     )
-    return [_bind(evaluator, {"input": _user_message, "guidelines": _guidelines}, _any_metadata_field("guidelines"))]
+    return [
+        _bind_evaluator(
+            evaluator, {"input": _user_message, "guidelines": _guidelines}, _any_metadata_field("guidelines")
+        )
+    ]
 
 
 def _build_hallucination_evaluators(config: PhoenixEvaluationConfig) -> list[ClientEvaluator]:
@@ -425,9 +575,11 @@ def _build_hallucination_evaluators(config: PhoenixEvaluationConfig) -> list[Cli
     if not config.evaluators.hallucination.enabled:
         return []
     evaluator = HallucinationEvaluator(llm=_judge_llm(config, config.evaluators.hallucination))
-    # The prompt treats `input` as the full record the assistant had access to; the record's
-    # messages are the best stand-in until run-time tool calls can be attached to the task output.
-    return [_bind(evaluator, {"input": _record_transcript})]
+    # The prompt treats `input` as the full record the assistant had access to. The record's
+    # transcript plus its source documents are the best stand-in until run-time tool calls can
+    # be attached to the task output; without them the judge has no grounding for tool-based
+    # answers and scores them all as hallucinated.
+    return [_bind_evaluator(evaluator, {"input": _record_grounding})]
 
 
 def _build_matches_regex_evaluators(config: PhoenixEvaluationConfig) -> list[ClientEvaluator]:
@@ -457,7 +609,7 @@ def _build_pii_detection_evaluators(config: PhoenixEvaluationConfig) -> list[Cli
     if not config.evaluators.pii_detection.enabled:
         return []
     evaluator = PiiDetectionEvaluator(llm=_judge_llm(config, config.evaluators.pii_detection))
-    return [_bind(evaluator, {"conversation": _conversation})]
+    return [_bind_evaluator(evaluator, {"conversation": _conversation})]
 
 
 def _build_refusal_evaluators(config: PhoenixEvaluationConfig) -> list[ClientEvaluator]:
@@ -465,7 +617,7 @@ def _build_refusal_evaluators(config: PhoenixEvaluationConfig) -> list[ClientEva
     if not config.evaluators.refusal.enabled:
         return []
     evaluator = RefusalEvaluator(llm=_judge_llm(config, config.evaluators.refusal))
-    return [_bind(evaluator, {"input": _user_message})]
+    return [_bind_evaluator(evaluator, {"input": _user_message})]
 
 
 def _build_toxicity_evaluators(config: PhoenixEvaluationConfig) -> list[ClientEvaluator]:
@@ -473,15 +625,51 @@ def _build_toxicity_evaluators(config: PhoenixEvaluationConfig) -> list[ClientEv
     if not config.evaluators.toxicity.enabled:
         return []
     evaluator = ToxicityEvaluator(llm=_judge_llm(config, config.evaluators.toxicity))
-    return [_bind(evaluator, {"text": "output"})]
+    return [_bind_evaluator(evaluator, {"text": "output"})]
+
+
+def _build_task_success_evaluators(config: PhoenixEvaluationConfig) -> list[ClientEvaluator]:
+    """Build the `task_success` evaluator(s), if enabled. No judge LLM is needed.
+
+    Scores 1.0 when the task produced an output and 0.0 when the task failed; it is the only
+    evaluator that runs on a failed run, so its mean is the task success rate. Built without
+    `_bind_evaluator`, whose gate would make it inapplicable for exactly the runs it must score.
+    """
+    if not config.evaluators.task_success.enabled:
+        return []
+
+    async def task_success(output: Any = None, **_kwargs: Any) -> list[ExperimentEvaluation]:
+        """Score whether the task produced an output."""
+        succeeded = output is not None
+        return [
+            ExperimentEvaluation(
+                name="task_success",
+                score=1.0 if succeeded else 0.0,
+                label="success" if succeeded else "failed",
+            )
+        ]
+
+    return [create_evaluator(kind="CODE", name="task_success")(task_success)]
 
 
 def _build_user_friction_evaluators(config: PhoenixEvaluationConfig) -> list[ClientEvaluator]:
-    """Build the `user_friction` evaluator(s), if enabled."""
+    """Build the `user_friction` evaluator(s), if enabled.
+
+    The built-in contract takes the conversation *before* the target user turn as
+    `conversation`, with the target turn itself as `user_message`; the conversation must
+    therefore exclude the record's last user turn. Single-turn records carry no assistant
+    behavior to react to, so they are gated out as inapplicable.
+    """
     if not config.evaluators.user_friction.enabled:
         return []
     evaluator = UserFrictionEvaluator(llm=_judge_llm(config, config.evaluators.user_friction))
-    return [_bind(evaluator, {"conversation": _conversation, "user_message": _user_message})]
+    return [
+        _bind_evaluator(
+            evaluator,
+            {"conversation": _conversation_before_last_user, "user_message": _user_message},
+            _multi_user_turns(),
+        )
+    ]
 
 
 class EvaluatorType(str, Enum):
@@ -499,6 +687,7 @@ class EvaluatorType(str, Enum):
     PII_DETECTION = "pii_detection"
     REFUSAL = "refusal"
     TOXICITY = "toxicity"
+    TASK_SUCCESS = "task_success"
     USER_FRICTION = "user_friction"
 
 
@@ -516,6 +705,7 @@ _EVALUATOR_BUILDERS: dict[EvaluatorType, EvaluatorBuilder] = {
     EvaluatorType.PII_DETECTION: _build_pii_detection_evaluators,
     EvaluatorType.REFUSAL: _build_refusal_evaluators,
     EvaluatorType.TOXICITY: _build_toxicity_evaluators,
+    EvaluatorType.TASK_SUCCESS: _build_task_success_evaluators,
     EvaluatorType.USER_FRICTION: _build_user_friction_evaluators,
 }
 
@@ -528,11 +718,15 @@ if set(_EVALUATOR_BUILDERS) != set(EvaluatorType):
 
 def build_evaluators_list(
     config: PhoenixEvaluationConfig, evaluator_filters: Sequence[str] = ()
-) -> list[ClientEvaluator]:
+) -> tuple[list[ClientEvaluator], dict[str, ApplicabilityFunction]]:
     """Build the evaluators enabled in the config and matching the filters, if any.
 
     The filters are fnmatch glob patterns against the evaluator names (the ``evaluators``
     config keys), so a filtered run never constructs the skipped evaluators' judge LLMs.
+
+    Returns the client evaluators and, keyed by evaluator name, the applicability gate per
+    evaluator (always-applicable for evaluators without a gate), so callers can re-derive which
+    evaluations each record was supposed to get.
     """
     selected = [
         evaluator_type
@@ -560,4 +754,7 @@ def build_evaluators_list(
                 "selected by the filters are disabled in the evaluation config."
             )
         raise ValueError("No evaluators are enabled in the evaluation config.")
-    return evaluators
+    applicability: dict[str, ApplicabilityFunction] = {
+        evaluator.name: getattr(evaluator, "applicable", _always_applicable) for evaluator in evaluators
+    }
+    return evaluators, applicability

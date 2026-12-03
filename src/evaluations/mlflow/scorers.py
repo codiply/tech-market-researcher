@@ -68,6 +68,7 @@ class ScorerType(str, Enum):
     SAFETY = "safety"
     SOURCE_DOCUMENT_GROUNDEDNESS = "source_document_groundedness"
     SUMMARIZATION = "summarization"
+    TASK_SUCCESS = "task_success"
     TOOL_CALL_CORRECTNESS = "tool_call_correctness"
     TOOL_CALL_EFFICIENCY = "tool_call_efficiency"
 
@@ -128,13 +129,23 @@ def _judge_applicable(question: str, model: str) -> ApplicabilityFunction:
     return applicable
 
 
-def wrap(inner: Scorer, applicable: ApplicabilityFunction) -> Scorer:
+def wrap(
+    inner: Scorer,
+    applicable: ApplicabilityFunction,
+    transform_outputs: Callable[[Any], Any] | None = None,
+) -> Scorer:
     """Delegate to ``inner`` unless the record is not applicable.
 
     A non-applicable record gets a ``NOT_APPLICABLE`` assessment, which MLflow logs
     per record but excludes from the aggregated run metrics; the wrapper keeps the
     inner scorer's name, description, aggregations and timeout so metric keys are
-    unchanged.
+    unchanged. A record whose evaluation task (the agent run) failed has no outputs;
+    it is not applicable for every quality scorer, so its failures show up in the
+    `task_success` metric instead of diluting these scorers' means.
+
+    ``transform_outputs``, when given, rewrites the predict output before delegating
+    (e.g. unwrapping the conversation envelope to the final reply for scorers that
+    compare a single response rather than a transcript).
     """
 
     @scorer(
@@ -144,11 +155,11 @@ def wrap(inner: Scorer, applicable: ApplicabilityFunction) -> Scorer:
         timeout=inner.timeout,
     )
     def conditional_scorer(inputs=None, outputs=None, expectations=None, trace=None):
-        if not applicable(inputs=inputs, outputs=outputs, expectations=expectations, trace=trace):
+        if outputs is None or not applicable(inputs=inputs, outputs=outputs, expectations=expectations, trace=trace):
             return NOT_APPLICABLE
         return inner.run(
             inputs=inputs,
-            outputs=outputs,
+            outputs=transform_outputs(outputs) if transform_outputs is not None else outputs,
             expectations=expectations,
             trace=trace,
         )
@@ -242,6 +253,8 @@ def _build_conversation_guidelines_scorers(config: MlflowEvaluationConfig) -> li
         timeout=SCORER_TIMEOUT_SECONDS,
     )
     def conversation_guidelines(inputs=None, outputs=None, expectations=None, _trace=None):
+        if outputs is None:
+            return NOT_APPLICABLE
         if not _has_expectation(expectations, "guidelines"):
             return NOT_APPLICABLE
         if not is_conversation_record(get_field(inputs, "messages") or []):
@@ -275,7 +288,12 @@ def _build_correctness_scorers(config: MlflowEvaluationConfig) -> list[Scorer]:
 
 
 def _build_equivalence_scorers(config: MlflowEvaluationConfig) -> list[Scorer]:
-    """Build the `equivalence` scorer(s), if enabled."""
+    """Build the `equivalence` scorer(s), if enabled.
+
+    The built-in scorer stringifies whatever output it receives, unlike the judge-based
+    built-ins which parse the conversation envelope to the final reply; unwrap it here so
+    the scorer compares the final reply against `expected_response`.
+    """
     if not config.scorers.equivalence.enabled:
         return []
     return [
@@ -286,6 +304,7 @@ def _build_equivalence_scorers(config: MlflowEvaluationConfig) -> list[Scorer]:
                 timeout=SCORER_TIMEOUT_SECONDS,
             ),
             _any_expectation("expected_response"),
+            transform_outputs=parse_outputs_to_str,
         )
     ]
 
@@ -460,16 +479,20 @@ def _build_safety_scorers(config: MlflowEvaluationConfig) -> list[Scorer]:
 
 
 def _build_summarization_scorers(config: MlflowEvaluationConfig) -> list[Scorer]:
-    """Build the `summarization` scorer(s), if enabled."""
+    """Build the `summarization` scorer(s), if enabled.
+
+    The built-in scorer scores the response as a summary of the request's source content, which
+    only applies when the record provides the content to summarize in the request itself;
+    whether the response is a good summary is left to the scorer.
+    """
     if not config.scorers.summarization.enabled:
         return []
-    # The built-in scorer scores the response as a summary of the request's source content, which
-    # only applies when the record asks for a summary; whether the response is a good summary
-    # is left to the scorer.
     applicable = _judge_applicable(
-        "Does the user request ask the agent to summarize source content provided in the "
-        "request (e.g. to summarize, condense or give the main points of the provided text)? "
-        "Answer no if the request asks a question, a lookup, or any other non-summarization task.",
+        "Does the user request ask the agent to summarize or condense source content provided "
+        "in the request itself (e.g. a quoted passage, note or document given in the message)? "
+        "Answer no if the request is a question or a lookup where the agent must find the "
+        "content (e.g. search the web or fetch a page), or if the request does not provide the "
+        "content to be summarized.",
         _default_judge_model(config),
     )
     return [
@@ -481,6 +504,27 @@ def _build_summarization_scorers(config: MlflowEvaluationConfig) -> list[Scorer]
             applicable,
         )
     ]
+
+
+def _build_task_success_scorers(config: MlflowEvaluationConfig) -> list[Scorer]:
+    """Build the `task_success` scorer(s), if enabled. No judge model is needed.
+
+    Scores 1.0 when the evaluation task (the agent run) produced an output and 0.0 when it
+    failed; it is the only scorer that runs on a failed task run, so its mean is the task
+    success rate.
+    """
+    if not config.scorers.task_success.enabled:
+        return []
+
+    @scorer(
+        name="task_success",
+        description="Scores 1.0 when the evaluation task produced an output, 0.0 when it failed.",
+        timeout=SCORER_TIMEOUT_SECONDS,
+    )
+    def task_success(_inputs=None, outputs=None, _expectations=None, _trace=None):
+        return 1.0 if outputs is not None else 0.0
+
+    return [task_success]
 
 
 def _build_tool_call_correctness_scorers(config: MlflowEvaluationConfig) -> list[Scorer]:
@@ -531,6 +575,7 @@ _SCORERS_BUILDERS: dict[ScorerType, ScorersBuilder] = {
     ScorerType.SAFETY: _build_safety_scorers,
     ScorerType.SOURCE_DOCUMENT_GROUNDEDNESS: _build_source_document_groundedness_scorers,
     ScorerType.SUMMARIZATION: _build_summarization_scorers,
+    ScorerType.TASK_SUCCESS: _build_task_success_scorers,
     ScorerType.TOOL_CALL_CORRECTNESS: _build_tool_call_correctness_scorers,
     ScorerType.TOOL_CALL_EFFICIENCY: _build_tool_call_efficiency_scorers,
 }

@@ -10,13 +10,14 @@ from typing import Any
 
 from phoenix.client import AsyncClient
 from phoenix.client.resources.datasets import Dataset
+from phoenix.client.resources.experiments.types import RanExperiment
 from pydantic import Field
 
 from evaluations.common.constants import EVALS_RUN_NAME_PREFIX
 from evaluations.common.conversation import run_conversation
 from evaluations.common.filtering import format_example_list
 from evaluations.phoenix.configuration import PhoenixEvaluationConfig
-from evaluations.phoenix.evaluators import build_evaluators_list
+from evaluations.phoenix.evaluators import ApplicabilityFunction, build_evaluators_list
 from tech_market_researcher.agents.main import TechMarketResearcherAgent, create_agent
 from tech_market_researcher.core.arguments import AgentCommandLineArguments
 from tech_market_researcher.core.common import BasePydanticModel
@@ -89,10 +90,67 @@ class PhoenixEvaluateParams(BasePydanticModel):
     evaluator_filters: list[str] = Field(default_factory=list)
 
 
+def _log_missing_evaluations(
+    ran_experiment: RanExperiment,
+    examples: Sequence[Mapping[str, Any]],
+    applicability: Mapping[str, ApplicabilityFunction],
+) -> None:
+    """Log applicable evaluation results missing from the finished experiment.
+
+    The client records a raised evaluator exception as an evaluation error, but an evaluation
+    that keeps timing out past its retries is dropped without any record; comparing the
+    recorded evaluation names against each record's applicability catches both. Task runs whose
+    task failed carry no output, so the evaluators' gates log no evaluations for them; they are
+    skipped here and counted in a separate log line, since the run itself already records the
+    error.
+    """
+    examples_by_id: dict[str, Mapping[str, Any]] = {}
+    for example in examples:
+        # Task runs reference the example's node_id, not its (possibly external) id.
+        examples_by_id[example["id"]] = example
+        examples_by_id[example["node_id"]] = example
+    recorded: dict[str, set[str]] = {}
+    for evaluation in ran_experiment["evaluation_runs"]:
+        recorded.setdefault(evaluation.experiment_run_id, set()).add(evaluation.name)
+    missing: list[str] = []
+    errored = 0
+    for run in ran_experiment["task_runs"]:
+        if run.get("error"):
+            errored += 1
+            continue
+        record = examples_by_id.get(run["dataset_example_id"])
+        if record is None:
+            continue
+        for name, applicable in applicability.items():
+            if not applicable(
+                input=record.get("input"),
+                output=run.get("output"),
+                expected=record.get("output"),
+                metadata=record.get("metadata"),
+            ):
+                continue
+            if name not in recorded.get(run["id"], set()):
+                missing.append(f"{name} for example {record['id']}")
+    if errored:
+        logger.info(
+            "Phoenix experiment %s: %d task run(s) errored; the evaluators logged no results for them.",
+            ran_experiment["experiment_id"],
+            errored,
+        )
+    if missing:
+        logger.error(
+            "Phoenix experiment %s is missing %d applicable evaluation result(s); the client drops "
+            "timed-out evaluations without an error: %s",
+            ran_experiment["experiment_id"],
+            len(missing),
+            ", ".join(sorted(missing)),
+        )
+
+
 def phoenix_evaluate(params: PhoenixEvaluateParams) -> None:
     """Evaluate the agent against the Phoenix dataset named by the config using its evaluators."""
     config = params.config
-    evaluators = build_evaluators_list(config, params.evaluator_filters)
+    evaluators, applicability = build_evaluators_list(config, params.evaluator_filters)
 
     # Phoenix's sync API runs serially; the async API's `concurrency` parameter controls how
     # many tasks and evaluations run in parallel. Unset/0 leaves the Phoenix default (3).
@@ -116,12 +174,13 @@ def phoenix_evaluate(params: PhoenixEvaluateParams) -> None:
         dataset = await client.datasets.get_dataset(dataset=config.dataset_name)
         dataset = _apply_record_filters(dataset, params.record_filters)
         async with agent:
-            await client.experiments.run_experiment(
+            ran_experiment = await client.experiments.run_experiment(
                 dataset=dataset,
                 task=task,
                 evaluators=evaluators,
                 experiment_name=_run_name(),
                 **extra,
             )
+        _log_missing_evaluations(ran_experiment, dataset.examples, applicability)
 
     asyncio.run(run())

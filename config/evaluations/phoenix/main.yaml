@@ -28,6 +28,8 @@ evaluators:
     enabled: true
   toxicity:
     enabled: true
+  task_success:
+    enabled: true
   user_friction:
     enabled: true
 harness:

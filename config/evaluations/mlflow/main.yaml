@@ -42,6 +42,8 @@ scorers:
     enabled: true
   summarization:
     enabled: true
+  task_success:
+    enabled: true
   tool_call_correctness:
     enabled: true
     should_exact_match: false

@@ -1,5 +1,6 @@
 """Phoenix trace export over OTLP gRPC."""
 
+import logging
 import os
 
 from arize.otel import Transport, register
@@ -18,6 +19,13 @@ PHOENIX_COLLECTOR_ENDPOINT_ENV = "PHOENIX_COLLECTOR_ENDPOINT"
 PHOENIX_SPACE_ID = "local"
 PHOENIX_API_KEY = "local"
 
+# Phoenix's OTLP gRPC receiver rejects batches larger than 4 MiB and the exporter drops the
+# whole batch, losing every span in it. A single span carrying a multi-MB attribute (e.g. a
+# full tool result) can push a batch over the limit, so each string attribute is capped.
+MAX_SPAN_ATTRIBUTE_CHARS = 200_000
+
+logger = logging.getLogger(__name__)
+
 
 class AgentAttributeSpanProcessor(SpanProcessor):
     """Stamp process-level agent attributes onto every span before export."""
@@ -35,6 +43,56 @@ class AgentAttributeSpanProcessor(SpanProcessor):
 
     def on_end(self, span: ReadableSpan) -> None:
         pass
+
+    def shutdown(self) -> None:
+        pass
+
+    def force_flush(self, timeout_millis: int = 30000) -> bool:
+        return True
+
+
+class TruncatingSpanProcessor(SpanProcessor):
+    """Truncate oversized string attributes before export.
+
+    Keeps OTLP export batches below the receiver's 4 MiB message limit so one
+    large span cannot make the exporter drop the whole batch.
+    """
+
+    def __init__(self, max_attribute_chars: int) -> None:
+        self._max_attribute_chars = max_attribute_chars
+
+    def on_start(
+        self,
+        span: Span,
+        parent_context: otel_context.Context | None = None,
+    ) -> None:
+        pass
+
+    def on_end(self, span: ReadableSpan) -> None:
+        # The SDK freezes the span's attribute container at end, so the container reference is
+        # swapped (the public `attributes` property reads it at export time); the processors
+        # registered via arize-otel's register() run before its batch exporter queues the span.
+        attributes = dict(span.attributes or {})
+        truncated_keys = [
+            key
+            for key, value in attributes.items()
+            if isinstance(value, str) and len(value) > self._max_attribute_chars
+        ]
+        if not truncated_keys:
+            return
+        for key in truncated_keys:
+            value = attributes[key]
+            assert isinstance(value, str)
+            attributes[key] = value[: self._max_attribute_chars] + "... [truncated]"
+        # pylint: disable-next=protected-access
+        span._attributes = attributes
+        logger.warning(
+            "Truncated %d oversized span attribute(s) (%s) to %d characters to keep OTLP batches "
+            "under the receiver's 4 MiB limit.",
+            len(truncated_keys),
+            ", ".join(truncated_keys),
+            self._max_attribute_chars,
+        )
 
     def shutdown(self) -> None:
         pass
@@ -63,7 +121,8 @@ def setup_phoenix(config: PhoenixObservabilityConfig, environment: str) -> None:
                     "agent_version": PACKAGE_VERSION,
                     "agent_environment": environment,
                 }
-            )
+            ),
+            TruncatingSpanProcessor(MAX_SPAN_ATTRIBUTE_CHARS),
         ],
     )
     LangChainInstrumentor().instrument(tracer_provider=tracer_provider)
