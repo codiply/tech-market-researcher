@@ -129,7 +129,7 @@ flowchart LR
 The evaluation code runs the agent over an evaluation dataset and scores each record with an LLM judge that also goes through the AI Gateway.
 
 - Two platforms are supported: **MLflow** (datasets and results live in MLflow) and **Phoenix** (datasets and results are stored as a Phoenix experiment in Phoenix).
-- A record's `input.messages` is a conversation: the trailing consecutive user turns are sent to the agent in order (one checkpointer session per record), and any earlier user/assistant turns are seeded as history. The platforms store the resulting transcript as the record output, so response-level evaluators see the final reply and conversation-level evaluators/scorers (e.g. `completeness`/`user_friction` on Phoenix, `conversation_guidelines` on MLflow) judge the full exchange.
+- A record's `input.messages` is a conversation: the trailing consecutive user turns are sent to the agent in order (one checkpointer session per record), and any earlier user/assistant turns are seeded as history. The platforms store the resulting transcript as the record output (Phoenix additionally stores the tool calls the agent made), so response-level evaluators see the final reply, conversation-level evaluators/scorers (e.g. `completeness`/`user_friction` on Phoenix, `conversation_guidelines` on MLflow) judge the full exchange, and the `tool_calls` evaluator on Phoenix checks the calls against the record's `expected_tool_calls` expectation.
 - When the agent is run from the evaluations, its web page index points at the dedicated `chroma_evals` Chroma instance instead of the main one, so evaluation runs do not pollute the agent's own index (see Evals vector store isolation).
 
 ### Supporting services
@@ -317,9 +317,15 @@ Applicability criterion per evaluator:
 | `refusal` | Always applicable. |
 | `toxicity` | Always applicable. |
 | `task_success` | Always applicable. Scores 1.0/0.0 whether the agent run produced a response; its mean is the task success rate. |
+| `tool_calls` | Applicable when the record carries an `expected_tool_calls` expectation. |
 | `user_friction` | Applicable only to multi-turn records (two or more user messages); a single-turn record has no assistant behavior to react to. |
+Three evaluators use custom judge prompts rather than Phoenix's built-ins:
 
-The `correctness` and `conciseness` evaluators use custom judge prompts rather than Phoenix's built-ins: the built-ins grade the response against the judge model's own world knowledge, which predates the scenario and overrules the record's ground truth, and they cannot see the record's guidelines, so they score as verbose exactly the content the guidelines require.
+- `correctness`: the built-in grades the response against the judge model's own world knowledge, which predates the scenario and overrules the record's ground truth.
+- `conciseness`: the built-in cannot see the record's guidelines, so it scores as verbose exactly the content the guidelines require.
+- `hallucination`: the built-in treats the example transcript as the assistant's whole grounding, so it scores the new information a research agent is expected to find as hallucinated.
+
+The `hallucination` custom prompt grades against the record's source documents and the agent's actual tool calls instead, with the tool results unavailable to the judge: a specific claim a listed tool call could plausibly have produced is grounded.
 
 Phoenix records a raised evaluator exception as an evaluation error, but an evaluation that keeps timing out past its retries is dropped without any record. The runner therefore re-derives, from each record's applicability, which evaluations were supposed to be logged, and logs an error listing anything missing. Task runs whose task failed are reported in a separate log line with their count, since the failure is already recorded on the run itself.
 

@@ -32,8 +32,9 @@ logger = logging.getLogger(__name__)
 async def _predict_fn_for(agent: TechMarketResearcherAgent, example_input: Mapping[str, Any]) -> dict[str, Any]:
     """Run the example's turns as one agent session and return the conversation result.
 
-    The result is ``{"response": <final reply>, "conversation": [<role, content> ...]}``;
-    the evaluators read both places (see the field convention in evaluations/phoenix/evaluators.py).
+    The result is ``{"response": <final reply>, "conversation": [<role, content> ...],
+    "tool_calls": [{"name", "arguments"} ...]}``; the evaluators read all three (see the field
+    convention in evaluations/phoenix/evaluators.py).
     """
     return await run_conversation(agent, example_input)
 

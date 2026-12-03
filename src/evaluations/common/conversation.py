@@ -10,9 +10,10 @@ Each turn is sent to the agent in turn, and the agent's checkpointer resumes the
 conversation under the same thread id, so each turn sees the agent's own previous
 replies.
 
-``run_conversation`` returns ``{"response": <final reply>, "conversation": [<role, content> ...]}``:
-the agent's final reply, and the full transcript — seeded history plus every user turn and the
-agent's reply to it, in order.
+``run_conversation`` returns ``{"response": <final reply>, "conversation": [<role, content> ...],
+"tool_calls": [{"name", "arguments"} ...]}``: the agent's final reply, the full transcript (seeded
+history plus every user turn and the agent's reply to it, in order), and the tool calls the agent
+made across the turns, in order.
 """
 
 import logging
@@ -75,6 +76,8 @@ async def run_conversation(agent: TechMarketResearcherAgent, conversation_input:
     logger.info("Running a conversation of %d turn(s) with %d seeded message(s).", len(split.turns), len(split.history))
     runtime_context = build_runtime_context(conversation_input.get("context", {}))
     conversation: list[dict[str, str]] = [dict(message) for message in split.history]
+    tool_calls: list[dict[str, Any]] = []
+    seen_tool_call_ids: set[str] = set()
     response = ""
     for position, turn in enumerate(split.turns):
         prefix = split.history if position == 0 else []
@@ -83,7 +86,8 @@ async def run_conversation(agent: TechMarketResearcherAgent, conversation_input:
         response = content if isinstance(content, str) else str(content)
         conversation.append({ROLE_KEY: USER_ROLE, "content": turn["content"]})
         conversation.append({ROLE_KEY: ASSISTANT_ROLE, "content": response})
-    return {"response": response, "conversation": conversation}
+        tool_calls.extend(_new_tool_calls(result["messages"], seen_tool_call_ids))
+    return {"response": response, "conversation": conversation, "tool_calls": tool_calls}
 
 
 def is_conversation_record(messages: Sequence[dict[str, str]]) -> bool:
@@ -110,6 +114,31 @@ def conversation_messages(output: Any) -> list[dict[str, str]]:
     return []
 
 
+def output_tool_calls(output: Any) -> list[dict[str, Any]]:
+    """Return the tool calls the agent made, stored in a dict predict output; empty otherwise."""
+    if isinstance(output, Mapping):
+        return output.get("tool_calls") or []
+    return []
+
+
 def render_conversation(messages: list[dict[str, str]]) -> str:
     """Render a transcript as a plain-text ``role: content`` exchange, one message per line."""
     return "\n".join(f"{message[ROLE_KEY]}: {message['content']}" for message in messages)
+
+
+def _new_tool_calls(messages: Sequence[Any], seen_tool_call_ids: set[str]) -> list[dict[str, Any]]:
+    """Return the tool calls made during a turn, as ``{name, arguments}`` objects.
+
+    Each agent call returns the thread's full message state (the checkpointer resumes the same
+    thread across turns), so tool calls already collected for an earlier turn are skipped; the
+    call id dedupes within a turn, falling back to name and arguments for calls without one.
+    """
+    calls: list[dict[str, Any]] = []
+    for message in messages:
+        for tool_call in getattr(message, "tool_calls", None) or []:
+            call_id = tool_call.get("id") or f"{tool_call.get('name')}:{tool_call.get('args')!r}"
+            if call_id in seen_tool_call_ids:
+                continue
+            seen_tool_call_ids.add(call_id)
+            calls.append({"name": tool_call["name"], "arguments": tool_call.get("args") or {}})
+    return calls

@@ -53,6 +53,7 @@ class EvaluatorsConfig(BasePydanticModel):
     refusal: BaseEvaluatorConfig
     toxicity: BaseEvaluatorConfig
     task_success: BaseEvaluatorConfig = BaseEvaluatorConfig()
+    tool_calls: BaseEvaluatorConfig
     user_friction: BaseEvaluatorConfig
 
 

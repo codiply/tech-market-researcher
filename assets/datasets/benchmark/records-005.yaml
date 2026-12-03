@@ -7,10 +7,12 @@
   source_documents:
     - >-
       The Kubernetes control plane consists of the kube-apiserver, the kube-scheduler, the
-      kube-controller-manager and etcd. The kube-apiserver is the entry point to all cluster
-      operations. The kube-scheduler assigns new pods to suitable nodes. The
-      kube-controller-manager runs the controllers that reconcile the desired state of the
-      cluster with its actual state.
+      kube-controller-manager, the cloud-controller-manager and etcd. The kube-apiserver is the
+      entry point to all cluster operations. The kube-scheduler assigns new pods to suitable
+      nodes. The kube-controller-manager runs the controllers that reconcile the desired state of
+      the cluster with its actual state. The cloud-controller-manager runs the
+      cloud-provider-specific controllers that interact with the cloud platform on the cluster's
+      behalf.
     - >-
       etcd is a distributed, consistent, highly available key-value store that serves as the
       backing store for Kubernetes. All cluster state, including nodes, pods, services and

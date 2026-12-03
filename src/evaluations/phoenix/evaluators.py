@@ -1,6 +1,7 @@
 """Builds the list of Phoenix evaluators from the evaluation config."""
 
 import asyncio
+import json
 import logging
 import os
 import re
@@ -18,7 +19,6 @@ from phoenix.evals.llm.types import ObjectGenerationMethod
 from phoenix.evals.metrics import (
     CompletenessEvaluator,
     FaithfulnessEvaluator,
-    HallucinationEvaluator,
     PiiDetectionEvaluator,
     RefusalEvaluator,
     ToxicityEvaluator,
@@ -26,7 +26,12 @@ from phoenix.evals.metrics import (
 )
 from pydantic import BaseModel, Field
 
-from evaluations.common.conversation import conversation_messages, final_response, render_conversation
+from evaluations.common.conversation import (
+    conversation_messages,
+    final_response,
+    output_tool_calls,
+    render_conversation,
+)
 from evaluations.common.fields import get_field, get_field_list
 from evaluations.common.filtering import format_record_list, matches_any_pattern
 from evaluations.phoenix.configuration import BaseEvaluatorConfig, PhoenixEvaluationConfig
@@ -40,16 +45,17 @@ GATEWAY_BASE_PATH = "/gateway/mlflow/v1"
 # The dataset example fields the evaluators read from, kept in sync with to_phoenix_example in
 # bootstrapping/datasets/phoenix.py (which uploads the full record as the example; fields no evaluator reads
 # are inert on this platform):
-#   example output:   expected_response, expected_facts
+#   example output:   expected_response, expected_facts, expected_tool_calls
 #   example metadata: guidelines, tags, source_documents
 # The benchmark dataset populates all of these; examples without a field simply make the
 # evaluators that need it inapplicable.
 
-# Tool-calling retries: gateway judges occasionally honour a forced tool_choice and reply in
-# plain text instead, which the adapter surfaces as "No tool calls in response". That is a
-# transient, stochastic failure, so retry before giving up on the evaluation.
-_TOOL_CALL_MAX_ATTEMPTS = 3
-_TOOL_CALL_RETRY_DELAY_S = 0.5
+# Tool-calling retries: gateway judges (e.g. Bedrock's Nova Pro) occasionally ignore a forced
+# tool_choice and reply in plain text instead, which the adapter surfaces as "No tool calls in
+# response". The failures come in sustained bursts of a few seconds, so the retries are spaced
+# out to span a burst, and once they are exhausted the judge is asked for plain JSON text.
+_TOOL_CALL_MAX_ATTEMPTS = 5
+_TOOL_CALL_RETRY_DELAY_S = 2.0
 
 
 def _no_tool_calls_error(exc: ValueError) -> bool:
@@ -58,12 +64,16 @@ def _no_tool_calls_error(exc: ValueError) -> bool:
 
 
 class JudgeLLM(LLM):
-    """Gateway judge LLM that generates objects via tool calling, never structured output.
+    """Gateway judge LLM that generates objects via tool calling, with a plain-JSON fallback.
 
     Gateway models such as Bedrock's Nova ignore the strict json_schema response_format and
     return JSON wrapped in markdown fences. The adapter's AUTO discovery only falls back to
     tool calling on a BadRequestError, which never happens, so its json.loads crashes; tool
-    calling is respected by all gateway models.
+    calling is the reliable path. The judge occasionally ignores the forced tool call in a
+    sustained burst, so the retries are spaced out, and once they are exhausted the judge is
+    asked for plain text and the JSON object is parsed leniently (markdown fences and
+    surrounding prose tolerated), which works on the models whose structured-output path
+    crashes the adapter.
     """
 
     def generate_object(
@@ -78,7 +88,9 @@ class JudgeLLM(LLM):
         self, prompt: PromptLike, schema: dict[str, Any], tracer: Tracer | None = None, **kwargs: Any
     ) -> dict[str, Any]:
         # The experiment client calls the async path; it must force tool calling too. Retry the
-        # stochastic "no tool calls" failure (see _no_tool_calls_error) before propagating it.
+        # stochastic "no tool calls" failure (see _no_tool_calls_error), then fall back to a
+        # plain-text JSON answer parsed leniently: the structured-output path crashes the
+        # adapter on the very gateway models that ignore json_schema.
         kwargs.pop("method", None)
         for attempt in range(_TOOL_CALL_MAX_ATTEMPTS):
             try:
@@ -86,10 +98,42 @@ class JudgeLLM(LLM):
                     prompt, schema, tracer=tracer, method=ObjectGenerationMethod.TOOL_CALLING, **kwargs
                 )
             except ValueError as exc:
-                if not _no_tool_calls_error(exc) or attempt == _TOOL_CALL_MAX_ATTEMPTS - 1:
+                if not _no_tool_calls_error(exc):
                     raise
+                if attempt == _TOOL_CALL_MAX_ATTEMPTS - 1:
+                    break
+                logger.warning(
+                    "Judge LLM returned no tool calls; retrying (attempt %d of %d).",
+                    attempt + 1,
+                    _TOOL_CALL_MAX_ATTEMPTS,
+                )
                 await asyncio.sleep(_TOOL_CALL_RETRY_DELAY_S)
-        raise AssertionError("unreachable: every attempt either returns or raises")
+        logger.warning("Judge LLM kept returning no tool calls; falling back to a plain-text JSON answer.")
+        return await self._async_generate_object_via_text(prompt, schema)
+
+    async def _async_generate_object_via_text(self, prompt: PromptLike, schema: dict[str, Any]) -> dict[str, Any]:
+        """Ask the judge for the object as plain text and parse it leniently."""
+        text_prompt = (
+            f"{prompt}\n\nRespond with a single JSON object matching this schema, and nothing else:\n"
+            f"{json.dumps(schema)}"
+        )
+        response = await self.async_generate_text(text_prompt)
+        try:
+            return _parse_json_object(response)
+        except (ValueError, json.JSONDecodeError) as exc:
+            raise ValueError(f"Judge LLM produced no tool calls and no parseable JSON object: {exc}") from exc
+
+
+def _parse_json_object(text: str) -> dict[str, Any]:
+    """Parse the first JSON object in the judge's text, tolerating markdown fences and prose."""
+    candidate = str(text).strip()
+    if candidate.startswith("```"):
+        candidate = re.sub(r"^```[a-zA-Z]*\n?", "", candidate)
+        candidate = re.sub(r"\n?```$", "", candidate)
+    start, end = candidate.find("{"), candidate.rfind("}")
+    if start == -1 or end <= start:
+        raise ValueError("the text response contains no JSON object")
+    return json.loads(candidate[start : end + 1])
 
 
 def _gateway_base_url() -> str:
@@ -164,18 +208,6 @@ def _conversation_before_last_user(input: Mapping[str, Any] | None = None) -> st
     return "\n".join(f"{message['role']}: {message['content']}" for message in messages[:last_user_index])
 
 
-def _example_grounding(
-    input: Mapping[str, Any] | None = None,  # pylint: disable=redefined-builtin
-    metadata: Mapping[str, Any] | None = None,
-) -> str:
-    """Render the example's transcript plus its source documents as the assistant's grounding."""
-    transcript = _example_transcript(input or {})
-    documents = _source_documents(metadata)
-    if documents:
-        return f"{transcript}\n\nSource documents:\n{documents}"
-    return transcript
-
-
 def _expected_response(expected: Mapping[str, Any] | None = None) -> str:
     """Return the example's expected response as a string."""
     return str(get_field(expected, "expected_response") or "")
@@ -184,6 +216,16 @@ def _expected_response(expected: Mapping[str, Any] | None = None) -> str:
 def _expected_facts(expected: Mapping[str, Any] | None = None) -> str:
     """Return the example's expected facts as a bullet list."""
     return "\n".join(f"- {fact}" for fact in get_field_list(expected, "expected_facts"))
+
+
+def _expected_tool_calls(expected: Mapping[str, Any] | None = None) -> list[dict[str, Any]]:
+    """Return the example's expected tool calls as ``{name, arguments}`` objects."""
+    return [dict(call) for call in get_field_list(expected, "expected_tool_calls")]
+
+
+def _output_tool_calls(task_output: Any = "") -> list[dict[str, Any]]:
+    """Return the tool calls the agent made, as ``{name, arguments}`` objects from the task output."""
+    return [dict(call) for call in output_tool_calls(task_output)]
 
 
 # Evaluator applicability (the Phoenix mirror of the MLflow scorer applicability): a built-in
@@ -247,7 +289,8 @@ class ExactMatchEvaluator(Evaluator):
     Phoenix's built-in `exact_match` is a function evaluator: the experiment client remaps its
     inputs but passes through the extra experiment keys (input, metadata, example, ...), and
     the raw `exact_match(output, expected)` function raises on them. The same 1.0/0.0 semantics
-    are therefore implemented here with a schema that only exposes `output` and `expected`.
+    are therefore implemented here with a schema that only exposes `output` and `expected`,
+    comparing the two strings after whitespace normalization.
     """
 
     class InputSchema(BaseModel):
@@ -260,7 +303,55 @@ class ExactMatchEvaluator(Evaluator):
         super().__init__(name="exact_match", kind="code", input_schema=self.InputSchema, direction="maximize")
 
     def _evaluate(self, eval_input: Mapping[str, Any]) -> list[Score]:
-        return [Score(name=self.name, score=1.0 if eval_input["output"] == eval_input["expected"] else 0.0)]
+        # Both strings are whitespace-normalized before comparing, so line breaks and runs of
+        # spaces in either side do not break the match.
+        output = " ".join(str(eval_input["output"]).split())
+        expected = " ".join(str(eval_input["expected"]).split())
+        return [Score(name=self.name, score=1.0 if output == expected else 0.0)]
+
+
+class ToolCallsEvaluator(Evaluator):
+    """The tool_calls code evaluator, scoped to its two input fields.
+
+    Every expected tool call must be matched by a call the agent made of the same name whose
+    arguments include all of the expected argument key/value pairs; calls the example does not
+    expect are not a failure.
+    """
+
+    class InputSchema(BaseModel):
+        """The evaluator's input fields: the calls the agent made and the example's expected calls."""
+
+        tool_calls: list[dict[str, Any]] = Field(
+            default_factory=list, description="The tool calls the agent made, as {name, arguments} objects."
+        )
+        expected: list[dict[str, Any]] = Field(default_factory=list, description="The example's expected tool calls.")
+
+    def __init__(self) -> None:
+        super().__init__(name="tool_calls", kind="code", input_schema=self.InputSchema, direction="maximize")
+
+    def _evaluate(self, eval_input: Mapping[str, Any]) -> list[Score]:
+        tool_calls = [dict(call) for call in eval_input.get("tool_calls") or []]
+        matched = all(
+            _expected_call_matches(expected_call, tool_calls) for expected_call in eval_input.get("expected") or []
+        )
+        return [Score(name=self.name, score=1.0 if matched else 0.0, label="matched" if matched else "no_match")]
+
+
+def _expected_call_matches(expected_call: Mapping[str, Any], tool_calls: list[dict[str, Any]]) -> bool:
+    """Return whether the expected call is matched by one of the agent's calls.
+
+    A match requires the same name and every expected argument key/value pair present in the
+    call's arguments; extra arguments on the agent's side are allowed.
+    """
+    expected_name = expected_call.get("name")
+    expected_arguments = expected_call.get("arguments") or {}
+    for call in tool_calls:
+        if call.get("name") != expected_name:
+            continue
+        call_arguments = call.get("arguments") or {}
+        if all(call_arguments.get(key) == value for key, value in expected_arguments.items()):
+            return True
+    return False
 
 
 # Custom judge evaluators (not part of Phoenix's built-ins): the Phoenix mirror of the MLflow
@@ -375,6 +466,48 @@ ignore the guidelines section.
 
 Does the response contain only the requested and required information (concise), or does it
 include unnecessary information (verbose)?"""
+# Custom judge prompt, not Phoenix's built-in `hallucination`: the built-in treats the example
+# transcript as the assistant's whole grounding, so it scores any legitimate new information a
+# research agent is expected to find (a fetched page, a computed value, a tool result) as
+# hallucinated. This prompt instead grades against the record's source documents and the
+# agent's actual tool calls: a specific claim is grounded when a listed tool call could have
+# produced it, and hallucinated only when it is specific, unsupported, and contradicts or
+# overreaches the evidence.
+HALLUCINATION_PROMPT = """You are an expert evaluator checking whether the response hallucinates.
+
+<rubric>
+GROUNDED - Every specific claim in the response (values, identifiers, URLs, prices, dates, quotes)
+is grounded: it appears in the conversation or the source documents, or it is plausibly the
+result of one of the agent's tool calls. You cannot see the tool results, and that absence is
+not a defect: a specific claim a listed tool call could plausibly have produced is grounded.
+General-knowledge statements, and reasoned answers to open questions (definitions, comparisons,
+trade-offs, recommendations) that contradict nothing, are not hallucinations.
+
+HALLUCINATED - The response presents a specific fact as established when no source document and
+no listed tool call could have produced it, or the response contradicts the source documents or
+the earlier conversation. Never mark a claim hallucinated because you cannot check a tool result.
+</rubric>
+If a section is empty, ignore it: empty source documents and an absence of tool results are not
+evidence of hallucination. Do not use your own world knowledge to overrule the evidence: your
+training data may predate the scenario.
+
+<data>
+<conversation>
+{{input}}
+</conversation>
+<source_documents>
+{{source_documents}}
+</source_documents>
+<tool_calls>
+{{tool_calls}}
+</tool_calls>
+<response>
+{{output}}
+</response>
+</data>
+
+Is every specific claim in the response grounded (grounded), or does the response present
+unsupported or contradicting specific facts as established (hallucinated)?"""
 
 
 def _custom_evaluator(
@@ -574,12 +707,19 @@ def _build_hallucination_evaluators(config: PhoenixEvaluationConfig) -> list[Cli
     """Build the `hallucination` evaluator(s), if enabled."""
     if not config.evaluators.hallucination.enabled:
         return []
-    evaluator = HallucinationEvaluator(llm=_judge_llm(config, config.evaluators.hallucination))
-    # The prompt treats `input` as the full example the assistant had access to. The example's
-    # transcript plus its source documents are the best stand-in until run-time tool calls can
-    # be attached to the task output; without them the judge has no grounding for tool-based
-    # answers and scores them all as hallucinated.
-    return [_bind_evaluator(evaluator, {"input": _example_grounding})]
+    evaluator = _custom_evaluator(
+        config,
+        "hallucination",
+        HALLUCINATION_PROMPT,
+        {"grounded": 1.0, "hallucinated": 0.0},
+        config.evaluators.hallucination,
+    )
+    return [
+        _bind_evaluator(
+            evaluator,
+            {"input": _example_transcript, "source_documents": _source_documents, "tool_calls": _output_tool_calls},
+        )
+    ]
 
 
 def _build_matches_regex_evaluators(config: PhoenixEvaluationConfig) -> list[ClientEvaluator]:
@@ -652,6 +792,19 @@ def _build_task_success_evaluators(config: PhoenixEvaluationConfig) -> list[Clie
     return [create_evaluator(kind="CODE", name="task_success")(task_success)]
 
 
+def _build_tool_calls_evaluators(config: PhoenixEvaluationConfig) -> list[ClientEvaluator]:
+    """Build the `tool_calls` code evaluator(s), if enabled. No judge LLM is needed."""
+    if not config.evaluators.tool_calls.enabled:
+        return []
+    return [
+        _bind_evaluator(
+            ToolCallsEvaluator(),
+            {"tool_calls": _output_tool_calls, "expected": _expected_tool_calls},
+            _any_expected_field("expected_tool_calls"),
+        )
+    ]
+
+
 def _build_user_friction_evaluators(config: PhoenixEvaluationConfig) -> list[ClientEvaluator]:
     """Build the `user_friction` evaluator(s), if enabled.
 
@@ -688,6 +841,7 @@ class EvaluatorType(str, Enum):
     REFUSAL = "refusal"
     TOXICITY = "toxicity"
     TASK_SUCCESS = "task_success"
+    TOOL_CALLS = "tool_calls"
     USER_FRICTION = "user_friction"
 
 
@@ -706,6 +860,7 @@ _EVALUATOR_BUILDERS: dict[EvaluatorType, EvaluatorBuilder] = {
     EvaluatorType.REFUSAL: _build_refusal_evaluators,
     EvaluatorType.TOXICITY: _build_toxicity_evaluators,
     EvaluatorType.TASK_SUCCESS: _build_task_success_evaluators,
+    EvaluatorType.TOOL_CALLS: _build_tool_calls_evaluators,
     EvaluatorType.USER_FRICTION: _build_user_friction_evaluators,
 }
 

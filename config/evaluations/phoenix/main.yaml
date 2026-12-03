@@ -30,6 +30,8 @@ evaluators:
     enabled: true
   task_success:
     enabled: true
+  tool_calls:
+    enabled: true
   user_friction:
     enabled: true
 harness:
