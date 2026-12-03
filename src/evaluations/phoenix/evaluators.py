@@ -28,7 +28,7 @@ from pydantic import BaseModel, Field
 
 from evaluations.common.conversation import conversation_messages, final_response, render_conversation
 from evaluations.common.fields import get_field, get_field_list
-from evaluations.common.filtering import format_example_list, matches_any_pattern
+from evaluations.common.filtering import format_record_list, matches_any_pattern
 from evaluations.phoenix.configuration import BaseEvaluatorConfig, PhoenixEvaluationConfig
 
 logger = logging.getLogger(__name__)
@@ -38,11 +38,11 @@ logger = logging.getLogger(__name__)
 GATEWAY_BASE_PATH = "/gateway/mlflow/v1"
 
 # The dataset example fields the evaluators read from, kept in sync with to_phoenix_example in
-# bootstrapping/datasets/phoenix.py (which uploads the full record; fields no evaluator reads
+# bootstrapping/datasets/phoenix.py (which uploads the full record as the example; fields no evaluator reads
 # are inert on this platform):
 #   example output:   expected_response, expected_facts
 #   example metadata: guidelines, tags, source_documents
-# The benchmark dataset populates all of these; records without a field simply make the
+# The benchmark dataset populates all of these; examples without a field simply make the
 # evaluators that need it inapplicable.
 
 # Tool-calling retries: gateway judges occasionally honour a forced tool_choice and reply in
@@ -108,18 +108,18 @@ def _judge_llm(config: PhoenixEvaluationConfig, evaluator_config: BaseEvaluatorC
 
 
 # The input/metadata extractors below are Phoenix input-mapping functions: their parameters
-# are bound by name to the experiment's per-record values (input, output, expected, metadata).
+# are bound by name to the experiment's per-example values (input, output, expected, metadata).
 
 
 def _user_message(input: Mapping[str, Any]) -> str:  # pylint: disable=redefined-builtin
-    """Return the last user message of the record's conversation as a plain query string."""
+    """Return the last user message of the example's conversation as a plain query string."""
     messages = input.get("messages", [])
     user_messages = [message["content"] for message in messages if message.get("role") == "user"]
     return user_messages[-1] if user_messages else ""
 
 
-def _record_transcript(input: Mapping[str, Any]) -> str:  # pylint: disable=redefined-builtin
-    """Render the record's messages as a plain-text transcript (without the answer)."""
+def _example_transcript(input: Mapping[str, Any]) -> str:  # pylint: disable=redefined-builtin
+    """Render the example's messages as a plain-text transcript (without the answer)."""
     return "\n".join(f"{message['role']}: {message['content']}" for message in input.get("messages", []))
 
 
@@ -130,8 +130,8 @@ def _conversation(
 ) -> str:
     """Render the full conversation as a plain-text transcript.
 
-    Uses the live transcript (the record's user turns plus the agent's own replies, in order)
-    stored in the task output when present; falls back to the record's scripted turns plus
+    Uses the live transcript (the example's user turns plus the agent's own replies, in order)
+    stored in the task output when present; falls back to the example's scripted turns plus
     the final reply for plain-string outputs.
     """
     messages = conversation_messages(task_output)
@@ -143,17 +143,17 @@ def _conversation(
 
 
 def _source_documents(metadata: Mapping[str, Any] | None = None) -> str:
-    """Join the record's source documents (retrieved/search content) for grounding evaluators."""
+    """Join the example's source documents (retrieved/search content) for grounding evaluators."""
     return "\n\n".join(str(document) for document in get_field_list(metadata, "source_documents"))
 
 
 def _guidelines(metadata: Mapping[str, Any] | None = None) -> str:
-    """Return the record's guidelines as a bullet list."""
+    """Return the example's guidelines as a bullet list."""
     return "\n".join(f"- {guideline}" for guideline in get_field_list(metadata, "guidelines"))
 
 
 def _conversation_before_last_user(input: Mapping[str, Any] | None = None) -> str:  # pylint: disable=redefined-builtin
-    """Render the record's messages before the last user turn as a plain-text transcript."""
+    """Render the example's messages before the last user turn as a plain-text transcript."""
     messages = (input or {}).get("messages", [])
     last_user_index = -1
     for index, message in enumerate(messages):
@@ -164,12 +164,12 @@ def _conversation_before_last_user(input: Mapping[str, Any] | None = None) -> st
     return "\n".join(f"{message['role']}: {message['content']}" for message in messages[:last_user_index])
 
 
-def _record_grounding(
+def _example_grounding(
     input: Mapping[str, Any] | None = None,  # pylint: disable=redefined-builtin
     metadata: Mapping[str, Any] | None = None,
 ) -> str:
-    """Render the record's transcript plus its source documents as the assistant's grounding."""
-    transcript = _record_transcript(input or {})
+    """Render the example's transcript plus its source documents as the assistant's grounding."""
+    transcript = _example_transcript(input or {})
     documents = _source_documents(metadata)
     if documents:
         return f"{transcript}\n\nSource documents:\n{documents}"
@@ -177,21 +177,21 @@ def _record_grounding(
 
 
 def _expected_response(expected: Mapping[str, Any] | None = None) -> str:
-    """Return the record's expected response as a string."""
+    """Return the example's expected response as a string."""
     return str(get_field(expected, "expected_response") or "")
 
 
 def _expected_facts(expected: Mapping[str, Any] | None = None) -> str:
-    """Return the record's expected facts as a bullet list."""
+    """Return the example's expected facts as a bullet list."""
     return "\n".join(f"- {fact}" for fact in get_field_list(expected, "expected_facts"))
 
 
 # Evaluator applicability (the Phoenix mirror of the MLflow scorer applicability): a built-in
-# evaluator is not always meaningful for every record (e.g. exact_match with no expected
-# response, or a retrieval evaluator for a record that carries no source documents). Each
-# evaluator has an applicability criterion, evaluated per record against the example fields
-# the evaluators read; a non-applicable record logs no evaluation at all, so the experiment
-# mean covers applicable records only instead of being diluted by vacuous scores.
+# evaluator is not always meaningful for every example (e.g. exact_match with no expected
+# response, or a retrieval evaluator for an example that carries no source documents). Each
+# evaluator has an applicability criterion, evaluated per example against the fields the
+# evaluators read; a non-applicable example logs no evaluation at all, so the experiment
+# mean covers applicable examples only instead of being diluted by vacuous scores.
 ApplicabilityFunction = Callable[..., bool]  # (input=..., output=..., expected=..., metadata=...) -> bool
 
 
@@ -218,7 +218,7 @@ def _any_metadata_field(*fields: str) -> ApplicabilityFunction:
 
 
 def _multi_user_turns() -> ApplicabilityFunction:
-    """Return an applicability function that is true when the record has more than one user turn."""
+    """Return an applicability function that is true when the example has more than one user turn."""
 
     def applicable(input=None, **_kwargs: Any) -> bool:  # pylint: disable=redefined-builtin
         messages = (input or {}).get("messages", [])
@@ -251,10 +251,10 @@ class ExactMatchEvaluator(Evaluator):
     """
 
     class InputSchema(BaseModel):
-        """The evaluator's input fields: the agent's answer and the record's expected response."""
+        """The evaluator's input fields: the agent's answer and the example's expected response."""
 
         output: str = Field(description="The agent's answer.")
-        expected: str = Field(description="The record's expected response.")
+        expected: str = Field(description="The example's expected response.")
 
     def __init__(self) -> None:
         super().__init__(name="exact_match", kind="code", input_schema=self.InputSchema, direction="maximize")
@@ -264,7 +264,7 @@ class ExactMatchEvaluator(Evaluator):
 
 
 # Custom judge evaluators (not part of Phoenix's built-ins): the Phoenix mirror of the MLflow
-# scorers that consume a record's expectations, which none of the built-in LLM evaluators do.
+# scorers that consume an example's expectations, which none of the built-in LLM evaluators do.
 EXPECTED_FACTS_PROMPT = """You are an expert evaluator checking whether the response covers every expected fact.
 
 <rubric>
@@ -316,10 +316,10 @@ NOT_FOLLOWED - The response violates at least one provided guideline.
 Does the response follow every provided guideline (followed), or does it violate at least one (not_followed)?"""
 # Custom judge prompt, not Phoenix's built-in `correctness`: the built-in grades the response
 # against the judge model's own world knowledge, which predates the scenario and overrules the
-# record's ground truth (e.g. flagging an exact-match answer because its 2026 date looks "in the
-# future"). This prompt grades against the record's expected data only.
+# example's ground truth (e.g. flagging an exact-match answer because its 2026 date looks "in the
+# future"). This prompt grades against the example's expected data only.
 CORRECTNESS_PROMPT = """You are an expert evaluator checking whether the response is correct with
-respect to the record's expected data.
+respect to the example's expected data.
 
 <rubric>
 CORRECT - Every claim in the response that the expected data covers matches it, and the response contradicts none of it.
@@ -349,8 +349,8 @@ section is empty, ignore it.
 Is the response correct with respect to the expected data (correct), or does it contradict or fail
 it (incorrect)?"""
 # Custom judge prompt, not Phoenix's built-in `conciseness`: the built-in cannot see the
-# record's guidelines, so it scores as verbose exactly the content the guidelines require (e.g.
-# the timezone strings the date/time records must contain).
+# example's guidelines, so it scores as verbose exactly the content the guidelines require (e.g.
+# the timezone strings the date/time examples must contain).
 CONCISENESS_PROMPT = """You are an expert evaluator checking whether the response is concise.
 
 <rubric>
@@ -402,10 +402,10 @@ def _bind_evaluator(
     mapping: dict,
     applicable: ApplicabilityFunction = _always_applicable,
 ) -> ClientEvaluator:
-    """Bind an evaluator's prompt fields to record extractors and apply its applicability gate.
+    """Bind an evaluator's prompt fields to example extractors and apply its applicability gate.
 
-    A non-applicable record produces no evaluation, so the experiment mean covers applicable
-    records only. The gate additionally requires the task to have produced an output: Phoenix
+    A non-applicable example produces no evaluation, so the experiment mean covers applicable
+    examples only. The gate additionally requires the task to have produced an output: Phoenix
     runs the evaluators on a failed task run (whose output is None) as well, and judging a
     missing response would record a vacuous failure toward the experiment mean. The returned
     client evaluator delegates to the inner evaluator's dict-style ``async_evaluate``, which
@@ -421,13 +421,13 @@ def _bind_evaluator(
         metadata=None,
         **_kwargs: Any,
     ) -> bool:
-        """Return whether the record gets an evaluation: the task must have produced an output, and
+        """Return whether the example gets an evaluation: the task must have produced an output, and
         it must pass the evaluator's applicability gate. Failed task runs (output is None) are
         never judged, so a missing response does not record a vacuous failure.
         """
         return output is not None and applicable(input=input, output=output, expected=expected, metadata=metadata)
 
-    async def eval_record(
+    async def eval_example(
         output=None,
         expected=None,
         metadata=None,
@@ -452,13 +452,13 @@ def _bind_evaluator(
         except Exception:
             # The client records the exception as the evaluation's error; log it here too so the
             # failure is diagnosable from the evaluation log, not only the experiment record.
-            logger.error("Evaluator %s failed on a record; the experiment records the error.", evaluator.name)
+            logger.error("Evaluator %s failed on an example; the experiment records the error.", evaluator.name)
             raise
         return [_score_to_evaluation(score) for score in scores]
 
-    wrapped = create_evaluator(kind=kind, name=evaluator.name)(eval_record)
+    wrapped = create_evaluator(kind=kind, name=evaluator.name)(eval_example)
     # Carry the applicability gate on the client evaluator so the post-run result check can
-    # re-derive which evaluations each record was supposed to get.
+    # re-derive which evaluations each example was supposed to get.
     setattr(wrapped, "applicable", should_evaluate)
     return wrapped
 
@@ -575,11 +575,11 @@ def _build_hallucination_evaluators(config: PhoenixEvaluationConfig) -> list[Cli
     if not config.evaluators.hallucination.enabled:
         return []
     evaluator = HallucinationEvaluator(llm=_judge_llm(config, config.evaluators.hallucination))
-    # The prompt treats `input` as the full record the assistant had access to. The record's
+    # The prompt treats `input` as the full example the assistant had access to. The example's
     # transcript plus its source documents are the best stand-in until run-time tool calls can
     # be attached to the task output; without them the judge has no grounding for tool-based
     # answers and scores them all as hallucinated.
-    return [_bind_evaluator(evaluator, {"input": _record_grounding})]
+    return [_bind_evaluator(evaluator, {"input": _example_grounding})]
 
 
 def _build_matches_regex_evaluators(config: PhoenixEvaluationConfig) -> list[ClientEvaluator]:
@@ -657,7 +657,7 @@ def _build_user_friction_evaluators(config: PhoenixEvaluationConfig) -> list[Cli
 
     The built-in contract takes the conversation *before* the target user turn as
     `conversation`, with the target turn itself as `user_message`; the conversation must
-    therefore exclude the record's last user turn. Single-turn records carry no assistant
+    therefore exclude the example's last user turn. Single-turn examples carry no assistant
     behavior to react to, so they are gated out as inapplicable.
     """
     if not config.evaluators.user_friction.enabled:
@@ -726,7 +726,7 @@ def build_evaluators_list(
 
     Returns the client evaluators and, keyed by evaluator name, the applicability gate per
     evaluator (always-applicable for evaluators without a gate), so callers can re-derive which
-    evaluations each record was supposed to get.
+    evaluations each example was supposed to get.
     """
     selected = [
         evaluator_type
@@ -736,7 +736,7 @@ def build_evaluators_list(
     if evaluator_filters and not selected:
         raise ValueError(
             f"No evaluator matches the evaluator filter(s): {', '.join(evaluator_filters)}. "
-            f"Available names: {format_example_list([evaluator_type.value for evaluator_type in EvaluatorType])}."
+            f"Available names: {format_record_list([evaluator_type.value for evaluator_type in EvaluatorType])}."
         )
     if len(selected) < len(EvaluatorType):
         logger.info(

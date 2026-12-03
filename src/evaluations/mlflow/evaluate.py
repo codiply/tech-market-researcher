@@ -16,7 +16,7 @@ from pydantic import Field
 
 from evaluations.common.constants import EVALS_RUN_NAME_PREFIX
 from evaluations.common.conversation import run_conversation
-from evaluations.common.filtering import format_example_list
+from evaluations.common.filtering import format_record_list
 from evaluations.mlflow.configuration import HarnessConfig, MlflowEvaluationConfig
 from evaluations.mlflow.scorers import build_scorers_list
 from tech_market_researcher.agents.main import TechMarketResearcherAgent, create_agent
@@ -95,7 +95,7 @@ def _apply_record_filters(records: list[DatasetRecord], record_filters: Sequence
     if not filtered:
         raise ValueError(
             f"No dataset record matches the record filter(s): {', '.join(record_filters)}. "
-            f"Available unique ids: {format_example_list(all_ids)}."
+            f"Available unique ids: {format_record_list(all_ids)}."
         )
     logger.info(
         "Record filter(s) %s selected %d of %d dataset record(s).",

@@ -15,7 +15,7 @@ from pydantic import Field
 
 from evaluations.common.constants import EVALS_RUN_NAME_PREFIX
 from evaluations.common.conversation import run_conversation
-from evaluations.common.filtering import format_example_list
+from evaluations.common.filtering import format_record_list
 from evaluations.phoenix.configuration import PhoenixEvaluationConfig
 from evaluations.phoenix.evaluators import ApplicabilityFunction, build_evaluators_list
 from tech_market_researcher.agents.main import TechMarketResearcherAgent, create_agent
@@ -29,13 +29,13 @@ PHOENIX_SERVER_URI_ENV = "PHOENIX_SERVER_URI"
 logger = logging.getLogger(__name__)
 
 
-async def _predict_fn_for(agent: TechMarketResearcherAgent, record_input: Mapping[str, Any]) -> dict[str, Any]:
-    """Run the record's turns as one agent session and return the conversation result.
+async def _predict_fn_for(agent: TechMarketResearcherAgent, example_input: Mapping[str, Any]) -> dict[str, Any]:
+    """Run the example's turns as one agent session and return the conversation result.
 
     The result is ``{"response": <final reply>, "conversation": [<role, content> ...]}``;
     the evaluators read both places (see the field convention in evaluations/phoenix/evaluators.py).
     """
-    return await run_conversation(agent, record_input)
+    return await run_conversation(agent, example_input)
 
 
 def _run_name() -> str:
@@ -46,10 +46,9 @@ def _run_name() -> str:
 def _filter_dataset_examples(dataset: Dataset, patterns: Sequence[str]) -> Dataset:
     """Return a copy of the dataset with only the examples whose id matches a pattern.
 
-    The patterns use fnmatch glob syntax and are matched against each example's id,
-    which is the record's unique id ``<dataset>/<file>/<number>`` assigned at
-    bootstrap; e.g. ``benchmark/records-002/1`` selects one record and
-    ``benchmark/records-002/*`` every record of a file.
+    The patterns use fnmatch glob syntax and are matched against each example's id, the unique id
+    ``<dataset>/<file>/<number>`` assigned at bootstrap; e.g. ``benchmark/records-002/1`` selects one
+    example and ``benchmark/records-002/*`` every example of a file.
     """
     kept = [
         example for example in dataset.examples if any(fnmatch.fnmatch(example["id"], pattern) for pattern in patterns)
@@ -69,7 +68,7 @@ def _apply_record_filters(dataset: Dataset, record_filters: Sequence[str]) -> Da
     if not filtered.examples:
         raise ValueError(
             f"No dataset example matches the record filter(s): {', '.join(record_filters)}. "
-            f"Available ids: {format_example_list(all_ids)}."
+            f"Available ids: {format_record_list(all_ids)}."
         )
     logger.info(
         "Record filter(s) %s selected %d of %d dataset example(s).",
@@ -99,7 +98,7 @@ def _log_missing_evaluations(
 
     The client records a raised evaluator exception as an evaluation error, but an evaluation
     that keeps timing out past its retries is dropped without any record; comparing the
-    recorded evaluation names against each record's applicability catches both. Task runs whose
+    recorded evaluation names against each example's applicability catches both. Task runs whose
     task failed carry no output, so the evaluators' gates log no evaluations for them; they are
     skipped here and counted in a separate log line, since the run itself already records the
     error.
@@ -118,19 +117,19 @@ def _log_missing_evaluations(
         if run.get("error"):
             errored += 1
             continue
-        record = examples_by_id.get(run["dataset_example_id"])
-        if record is None:
+        task_example = examples_by_id.get(run["dataset_example_id"])
+        if task_example is None:
             continue
         for name, applicable in applicability.items():
             if not applicable(
-                input=record.get("input"),
+                input=task_example.get("input"),
                 output=run.get("output"),
-                expected=record.get("output"),
-                metadata=record.get("metadata"),
+                expected=task_example.get("output"),
+                metadata=task_example.get("metadata"),
             ):
                 continue
             if name not in recorded.get(run["id"], set()):
-                missing.append(f"{name} for example {record['id']}")
+                missing.append(f"{name} for example {task_example['id']}")
     if errored:
         logger.info(
             "Phoenix experiment %s: %d task run(s) errored; the evaluators logged no results for them.",
@@ -166,9 +165,9 @@ def phoenix_evaluate(params: PhoenixEvaluateParams) -> None:
         # The checkpointer binds to the loop it is built on, so build the agent on the same loop.
         agent = await create_agent(params.agent_args, params.config_mutations_hooks)
 
-        async def task(record_input: Mapping[str, Any]) -> dict[str, Any]:
-            """Run the record's turns as one agent session and return the conversation result."""
-            return await _predict_fn_for(agent, record_input)
+        async def task(example_input: Mapping[str, Any]) -> dict[str, Any]:
+            """Run the example's turns as one agent session and return the conversation result."""
+            return await _predict_fn_for(agent, example_input)
 
         client = AsyncClient(base_url=os.environ[PHOENIX_SERVER_URI_ENV].rstrip("/"))
         dataset = await client.datasets.get_dataset(dataset=config.dataset_name)

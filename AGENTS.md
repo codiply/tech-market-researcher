@@ -42,6 +42,10 @@ Do not stage, unstage, or commit files, unless explicitly instructed. The user m
 
 Do not run pre-commit checks proactively or after every change. Run them before the user commits, for example when they ask for a commit message or otherwise signal they are about to commit. When running them, delegate a `pre-commit run --all-files` run to a sub-agent, so the output does not clutter the main conversation. If explicitly asked to commit, no need to run hooks separately — they will run automatically during the commit.
 
+## Evals naming
+
+Common evals and the MLflow evals use "record" for a dataset entry; the Phoenix evals use "example" (Phoenix's API word for the same thing) unless a name is constrained by the common code, e.g. `record_filters`.
+
 ## Docstrings
 
 Short and to the point. Describe what the function does without repeating its name. Document `Args:`/`Returns:` only when something important needs to be stated (units, invariants, side effects, edge cases); otherwise omit them.

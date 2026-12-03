@@ -28,7 +28,7 @@ from mlflow.genai.utils.trace_utils import parse_inputs_to_str, parse_outputs_to
 
 from evaluations.common.conversation import is_conversation_record, render_conversation
 from evaluations.common.fields import get_field, get_field_list
-from evaluations.common.filtering import format_example_list, matches_any_pattern
+from evaluations.common.filtering import format_record_list, matches_any_pattern
 from evaluations.mlflow.configuration import BaseScorerConfig, MlflowEvaluationConfig
 from tech_market_researcher.core.common import BasePydanticModel
 
@@ -601,7 +601,7 @@ def build_scorers_list(config: MlflowEvaluationConfig, scorer_filters: Sequence[
     if scorer_filters and not selected:
         raise ValueError(
             f"No scorer matches the scorer filter(s): {', '.join(scorer_filters)}. "
-            f"Available names: {format_example_list([scorer_type.value for scorer_type in ScorerType])}."
+            f"Available names: {format_record_list([scorer_type.value for scorer_type in ScorerType])}."
         )
     if len(selected) < len(ScorerType):
         logger.info(
