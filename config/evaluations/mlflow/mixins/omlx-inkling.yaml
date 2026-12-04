@@ -1,0 +1,7 @@
+judge_model_name: omlx.Inkling-2-Mini-oQ4e-mtp
+harness:
+  max_workers: 1
+  max_scorer_workers: 2
+  max_retries: 3
+  # Local omlx models are slow; the 60 s default judge (LLM-as-scorer) timeout is too short.
+  llm_timeout_seconds: 900

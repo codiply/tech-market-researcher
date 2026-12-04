@@ -1,0 +1,4 @@
+supervisor:
+  model:
+    provider: omlx
+    name: Inkling-2-Mini-oQ4e-mtp
