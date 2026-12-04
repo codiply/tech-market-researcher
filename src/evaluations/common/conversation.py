@@ -14,6 +14,10 @@ replies.
 "tool_calls": [{"name", "arguments"} ...]}``: the agent's final reply, the full transcript (seeded
 history plus every user turn and the agent's reply to it, in order), and the tool calls the agent
 made across the turns, in order.
+
+The transcript keeps the seeded history, but ``render_conversation`` annotates the planted turns
+(``SEED_HISTORY_MARKER`` prefix plus a note line) so evaluators judge them as context, not as the
+agent's own replies.
 """
 
 import logging
@@ -26,6 +30,14 @@ from tech_market_researcher.core.common import BasePydanticModel
 from tech_market_researcher.core.constants import ASSISTANT_ROLE, ROLE_KEY, USER_ROLE
 
 logger = logging.getLogger(__name__)
+
+# Marker and note used when rendering a transcript that contains seeded history, so judges can
+# tell the turns planted by the record apart from the agent's own replies.
+SEED_HISTORY_MARKER = "[history]"
+SEED_HISTORY_NOTE = (
+    f"Note: lines prefixed with {SEED_HISTORY_MARKER} are seeded conversation history planted "
+    "before the agent run; they are context, not the agent's own replies."
+)
 
 
 class MessageSplit(BasePydanticModel):
@@ -49,11 +61,20 @@ def split_record(messages: Sequence[dict[str, str]]) -> MessageSplit:
             raise ValueError(f"Unknown message role: {message.get(ROLE_KEY)!r}.")
     if messages[-1].get(ROLE_KEY) != USER_ROLE:
         raise ValueError("A record must end with a user turn; an assistant turn has nothing to answer.")
-    # The index of the first turn message, i.e. the end of the seeded history.
-    first_turn_index = len(messages)
-    while first_turn_index > 0 and messages[first_turn_index - 1].get(ROLE_KEY) == USER_ROLE:
-        first_turn_index -= 1
+    first_turn_index = seed_message_count(messages)
     return MessageSplit(history=list(messages[:first_turn_index]), turns=list(messages[first_turn_index:]))
+
+
+def seed_message_count(messages: Sequence[dict[str, str]]) -> int:
+    """Count the messages that make up the record's seeded history.
+
+    I.e. every message before the last block of consecutive user turns, where the turns to
+    actually run start; an empty or all-user record has no seeded history.
+    """
+    seed_count = len(messages)
+    while seed_count > 0 and messages[seed_count - 1].get(ROLE_KEY) == USER_ROLE:
+        seed_count -= 1
+    return seed_count
 
 
 async def run_conversation(agent: TechMarketResearcherAgent, conversation_input: Mapping[str, Any]) -> dict[str, Any]:
@@ -121,9 +142,19 @@ def output_tool_calls(output: Any) -> list[dict[str, Any]]:
     return []
 
 
-def render_conversation(messages: list[dict[str, str]]) -> str:
-    """Render a transcript as a plain-text ``role: content`` exchange, one message per line."""
-    return "\n".join(f"{message[ROLE_KEY]}: {message['content']}" for message in messages)
+def render_conversation(messages: list[dict[str, str]], seed_count: int = 0) -> str:
+    """Render a transcript as a plain-text ``role: content`` exchange, one message per line.
+
+    The first ``seed_count`` messages are seeded history: each is prefixed with
+    ``SEED_HISTORY_MARKER`` and a ``SEED_HISTORY_NOTE`` line is prepended, so the judge treats
+    the planted turns as context rather than the agent's own replies.
+    """
+    lines = [SEED_HISTORY_NOTE] if seed_count else []
+    lines.extend(
+        f"{SEED_HISTORY_MARKER + ' ' if index < seed_count else ''}{message[ROLE_KEY]}: {message['content']}"
+        for index, message in enumerate(messages)
+    )
+    return "\n".join(lines)
 
 
 def _new_tool_calls(messages: Sequence[Any], seen_tool_call_ids: set[str]) -> list[dict[str, Any]]:

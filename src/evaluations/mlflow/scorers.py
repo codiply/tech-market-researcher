@@ -26,7 +26,11 @@ from mlflow.genai.scorers import (
 )
 from mlflow.genai.utils.trace_utils import parse_inputs_to_str, parse_outputs_to_str
 
-from evaluations.common.conversation import is_conversation_record, render_conversation
+from evaluations.common.conversation import (
+    is_conversation_record,
+    render_conversation,
+    seed_message_count,
+)
 from evaluations.common.fields import get_field, get_field_list
 from evaluations.common.filtering import format_record_list, matches_any_pattern
 from evaluations.mlflow.configuration import BaseScorerConfig, MlflowEvaluationConfig
@@ -232,7 +236,8 @@ def _build_completeness_scorers(config: MlflowEvaluationConfig) -> list[Scorer]:
 def _build_conversation_guidelines_scorers(config: MlflowEvaluationConfig) -> list[Scorer]:
     """Build the `conversation_guidelines` scorer(s), if enabled.
     Judges the full multi-turn conversation (every user turn and every agent reply) against
-    the record's guidelines. Applies only to records that exercise the conversation record
+    the record's guidelines, with the seeded history annotated as context rather than agent
+    output. Applies only to records that exercise the conversation record
     shape dimensions (``has_multiple_user_turns`` or ``has_seeded_history``): single-turn
     records are already judged on the final reply by the response-level scorers.
     """
@@ -257,13 +262,17 @@ def _build_conversation_guidelines_scorers(config: MlflowEvaluationConfig) -> li
             return NOT_APPLICABLE
         if not _has_expectation(expectations, "guidelines"):
             return NOT_APPLICABLE
-        if not is_conversation_record(get_field(inputs, "messages") or []):
+        record_messages = get_field(inputs, "messages") or []
+        if not is_conversation_record(record_messages):
             return NOT_APPLICABLE
         messages = outputs.get("messages", []) if isinstance(outputs, dict) else []
         guidelines = "\n".join(f"- {guideline}" for guideline in get_field_list(expectations, "guidelines"))
         feedback = meets_guidelines(
             guidelines=[question],
-            context={"guidelines": guidelines, "conversation": render_conversation(messages)},
+            context={
+                "guidelines": guidelines,
+                "conversation": render_conversation(messages, seed_message_count(record_messages)),
+            },
             name="conversation_guidelines",
             model=_judge_model(config, scorer_config),
         )

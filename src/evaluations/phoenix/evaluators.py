@@ -31,6 +31,7 @@ from evaluations.common.conversation import (
     final_response,
     output_tool_calls,
     render_conversation,
+    seed_message_count,
 )
 from evaluations.common.fields import get_field, get_field_list
 from evaluations.common.filtering import format_record_list, matches_any_pattern
@@ -164,7 +165,8 @@ def _user_message(input: Mapping[str, Any]) -> str:  # pylint: disable=redefined
 
 def _example_transcript(input: Mapping[str, Any]) -> str:  # pylint: disable=redefined-builtin
     """Render the example's messages as a plain-text transcript (without the answer)."""
-    return "\n".join(f"{message['role']}: {message['content']}" for message in input.get("messages", []))
+    messages = input.get("messages", [])
+    return render_conversation([dict(message) for message in messages], seed_message_count(messages))
 
 
 def _conversation(
@@ -176,14 +178,16 @@ def _conversation(
 
     Uses the live transcript (the example's user turns plus the agent's own replies, in order)
     stored in the task output when present; falls back to the example's scripted turns plus
-    the final reply for plain-string outputs.
+    the final reply for plain-string outputs. The record's seeded turns are annotated as
+    history, so the judge treats them as context rather than the agent's own replies.
     """
+    record_messages = (input or {}).get("messages", [])
     messages = conversation_messages(task_output)
     if not messages:
-        messages = [dict(message) for message in (input or {}).get("messages", [])]
+        messages = [dict(message) for message in record_messages]
         if output:
             messages.append({"role": "assistant", "content": final_response(output)})
-    return render_conversation(messages)
+    return render_conversation(messages, seed_message_count(record_messages))
 
 
 def _source_documents(metadata: Mapping[str, Any] | None = None) -> str:
@@ -205,7 +209,7 @@ def _conversation_before_last_user(input: Mapping[str, Any] | None = None) -> st
             last_user_index = index
     if last_user_index < 0:
         return ""
-    return "\n".join(f"{message['role']}: {message['content']}" for message in messages[:last_user_index])
+    return render_conversation([dict(message) for message in messages[:last_user_index]], seed_message_count(messages))
 
 
 def _expected_response(expected: Mapping[str, Any] | None = None) -> str:

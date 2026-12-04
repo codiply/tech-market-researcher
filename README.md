@@ -66,7 +66,15 @@ Starts a [Textual](https://github.com/Textualize/textual) chat web UI for the ag
 ```bash
 uv run evals
 ```
-Runs the agent against an evaluation dataset; each record is scored by the configured evaluators — LLM judges served through the AI Gateway, plus platform-specific code evaluators (e.g. exact match and regex checks on Phoenix). A `task_success` metric (code evaluator on Phoenix, code scorer on MLflow) scores each record 1.0/0.0 for whether the agent run produced a response, so its mean is the task success rate; the other evaluators skip a failed run instead of judging a missing response, so their means cover successful runs only. Records may span several user turns: the evals run them as one conversation per record, and conversation-level evaluators (e.g. `completeness`/`user_friction` on Phoenix, `conversation_guidelines` on MLflow) judge the full transcript. The platform is selected with `--platform`: with `mlflow` (default) the results are stored as MLflow evaluation runs under the dataset's experiment, and with `phoenix` they are stored as a Phoenix experiment attached to the dataset. Requires the docker compose stack to be running and the dataset to have been bootstrapped. After each run, the evals code deletes the vector-store collections the agent created during the run, so the evals database stays clean between runs.
+Runs the agent against an evaluation dataset and scores each record with the configured evaluators: LLM judges served through the AI Gateway, plus platform-specific code evaluators (e.g. exact match and regex checks on Phoenix).
+
+The `task_success` metric (code evaluator on Phoenix, code scorer on MLflow) scores each record 1.0/0.0 for whether the agent run produced a response, so its mean is the task success rate. The other evaluators skip a failed run rather than judge a missing response, so their means cover successful runs only.
+
+Records may span several user turns: the evals run them as one conversation per record. Conversation-level evaluators (e.g. `completeness`/`user_friction` on Phoenix, `conversation_guidelines` on MLflow) judge the full transcript, with the seeded history annotated as planted context so the judges treat it as context rather than the agent's own output.
+
+The platform is selected with `--platform`: `mlflow` (default) stores the results as MLflow evaluation runs under the dataset's experiment, and `phoenix` stores them as a Phoenix experiment attached to the dataset.
+
+Requires the docker compose stack to be running and the dataset to have been bootstrapped. After each run, the evals code deletes the vector-store collections the agent created during the run, so the evals database stays clean between runs.
 
 Flags:
 
