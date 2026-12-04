@@ -82,7 +82,7 @@ class ScorersConfig(BasePydanticModel):
 
 
 class HarnessConfig(BasePydanticModel):
-    """Concurrency and rate-limit settings for the MLflow evaluation harness.
+    """Concurrency, rate-limit and timeout settings for the MLflow evaluation harness.
 
     Values are applied as MLFLOW_GENAI_EVAL_* environment variables before the run
     starts. ``None`` leaves the variable unset so the MLflow default applies.
@@ -98,6 +98,8 @@ class HarnessConfig(BasePydanticModel):
     scorer_rate_limit_per_second: int | float | None = None
     # Retries on 429 errors for both predict_fn and scorer calls; 0 disables.
     max_retries: int | None = None
+    # Timeout in seconds for LLM-as-scorer (judge) calls; None leaves the MLflow default (60 s).
+    llm_timeout_seconds: int | None = None
 
 
 class MlflowEvaluationConfig(BasePydanticModel):

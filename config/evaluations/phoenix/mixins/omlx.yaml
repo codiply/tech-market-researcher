@@ -1,3 +1,6 @@
 judge_model_name: omlx.Qwen3.8-27B-oQ4e-mtp
 harness:
   max_concurrent: 1
+  # Local omlx models are far slower than the hosted default, so a single agent turn can exceed
+  # the 600 s default; give each task enough headroom before the runner cancels and re-queues it.
+  task_timeout_seconds: 3600

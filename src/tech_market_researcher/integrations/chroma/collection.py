@@ -1,5 +1,6 @@
 """Creating, resolving and writing Chroma collections for the agent."""
 
+import asyncio
 import logging
 import re
 from collections.abc import Mapping, Sequence
@@ -55,6 +56,21 @@ async def _get_collection(
         return None
 
 
+# Per-name locks that serialize the get-then-create in get_or_create_collection, so concurrent
+# calls for the same collection (e.g. parallel tool calls in one conversation) do not both
+# reach create_collection; Chroma's create raises if the name already exists.
+_collection_creation_locks: dict[str, asyncio.Lock] = {}
+
+
+def _creation_lock(name: str) -> asyncio.Lock:
+    """Return the per-name lock that serializes creating the collection with the given name."""
+    lock = _collection_creation_locks.get(name)
+    if lock is None:
+        lock = asyncio.Lock()
+        _collection_creation_locks[name] = lock
+    return lock
+
+
 async def get_or_create_collection(
     client: AsyncClientAPI,
     name: str,
@@ -72,22 +88,29 @@ async def get_or_create_collection(
     re-embedded with the new model and swapped in under the same name; the same is done
     when the collection's status reports a repair pending, so a crashed migration is
     resumable.
+
+    The get-then-create is serialized per name (see _creation_lock) so concurrent calls for a
+    not-yet-existing collection reuse the one the first call creates instead of racing into
+    create_collection, which raises if the name already exists.
     """
     embedding_function = build_embedding_function(embeddings_model)
     collection = await _get_collection(client, name, embedding_function)
-    if collection is not None:
-        return await migrate_if_needed(
-            client, collection, name, embeddings_model, mismatch_behavior, additional_metadata
-        )
-    # Chroma expects an embedding function over the wider CollectionInput type; we only ever pass documents.
-    return await client.create_collection(
-        name=name,
-        embedding_function=embedding_function,
-        metadata={
-            EMBEDDINGS_MODEL_NAME_METADATA_KEY: embeddings_model.qualified_model_name,
-            **(additional_metadata or {}),
-        },
-    )
+    if collection is None:
+        # Absent. Re-check under the per-name lock and create only if it is still absent, so a
+        # concurrent call that created it in the meantime is found and reused.
+        async with _creation_lock(name):
+            collection = await _get_collection(client, name, embedding_function)
+            if collection is None:
+                # Chroma expects an embedding function over the wider CollectionInput type; we only ever pass documents.
+                collection = await client.create_collection(
+                    name=name,
+                    embedding_function=embedding_function,
+                    metadata={
+                        EMBEDDINGS_MODEL_NAME_METADATA_KEY: embeddings_model.qualified_model_name,
+                        **(additional_metadata or {}),
+                    },
+                )
+    return await migrate_if_needed(client, collection, name, embeddings_model, mismatch_behavior, additional_metadata)
 
 
 async def delete_collections_with_metadata(client: AsyncClientAPI, metadata: Mapping[str, str]) -> int:

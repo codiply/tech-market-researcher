@@ -64,6 +64,7 @@ def _apply_harness_env(harness: HarnessConfig) -> None:
         "MLFLOW_GENAI_EVAL_PREDICT_RATE_LIMIT": harness.predict_rate_limit_per_second,
         "MLFLOW_GENAI_EVAL_SCORER_RATE_LIMIT": harness.scorer_rate_limit_per_second,
         "MLFLOW_GENAI_EVAL_MAX_RETRIES": harness.max_retries,
+        "MLFLOW_GENAI_EVAL_LLM_TIMEOUT": harness.llm_timeout_seconds,
     }
     for name, value in values.items():
         if value is not None:

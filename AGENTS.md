@@ -46,6 +46,10 @@ Do not run pre-commit checks proactively or after every change. Run them before 
 
 Common evals and the MLflow evals use "record" for a dataset entry; the Phoenix evals use "example" (Phoenix's API word for the same thing) unless a name is constrained by the common code, e.g. `record_filters`.
 
+## Parameter units
+
+Name parameters and config fields with their unit baked in, e.g. `_seconds`, `_per_second` or `_mb`.
+
 ## Docstrings
 
 Short and to the point. Describe what the function does without repeating its name. Document `Args:`/`Returns:` only when something important needs to be stated (units, invariants, side effects, edge cases); otherwise omit them.
