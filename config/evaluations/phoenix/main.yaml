@@ -8,6 +8,8 @@ evaluators:
     enabled: true
   correctness:
     enabled: true
+  conversation_expected_facts:
+    enabled: true
   expected_facts:
     enabled: true
   exact_match:

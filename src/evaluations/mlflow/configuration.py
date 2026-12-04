@@ -63,6 +63,7 @@ class ScorersConfig(BasePydanticModel):
     """Which scorers to run, keyed by scorer name."""
 
     completeness: BaseScorerConfig
+    conversation_expected_facts: BaseScorerConfig = BaseScorerConfig()
     conversation_guidelines: BaseScorerConfig = BaseScorerConfig()
     correctness: BaseScorerConfig
     equivalence: ScorerWithInferenceParamsConfig

@@ -43,6 +43,7 @@ class EvaluatorsConfig(BasePydanticModel):
     completeness: BaseEvaluatorConfig
     conciseness: BaseEvaluatorConfig
     correctness: BaseEvaluatorConfig
+    conversation_expected_facts: BaseEvaluatorConfig
     expected_facts: BaseEvaluatorConfig
     exact_match: BaseEvaluatorConfig
     faithfulness: BaseEvaluatorConfig

@@ -29,6 +29,7 @@ from pydantic import BaseModel, Field
 from evaluations.common.conversation import (
     conversation_messages,
     final_response,
+    is_conversation_record,
     output_tool_calls,
     render_conversation,
     seed_message_count,
@@ -273,6 +274,28 @@ def _multi_user_turns() -> ApplicabilityFunction:
     return applicable
 
 
+def _conversation_record() -> ApplicabilityFunction:
+    """Return an applicability function that is true when the example is a conversation record.
+
+    I.e. it exercises the ``has_multiple_user_turns`` or ``has_seeded_history`` record shape
+    dimensions; single-turn records without seeded history are not conversation records.
+    """
+
+    def applicable(input=None, **_kwargs: Any) -> bool:  # pylint: disable=redefined-builtin
+        return is_conversation_record((input or {}).get("messages", []))
+
+    return applicable
+
+
+def _all_applicable(*applicables: ApplicabilityFunction) -> ApplicabilityFunction:
+    """Return an applicability function that is true when every given applicability function is true."""
+
+    def applicable(**kwargs: Any) -> bool:
+        return all(fn(**kwargs) for fn in applicables)
+
+    return applicable
+
+
 def _score_to_evaluation(score: Score) -> ExperimentEvaluation:
     """Convert a phoenix Score to the experiment evaluation dict the client submits."""
     evaluation: ExperimentEvaluation = {"name": None, "metadata": {}}
@@ -384,6 +407,32 @@ NOT_COVERED - At least one expected fact is missing from the response or contrad
 </data>
 
 Does the response cover every expected fact without contradicting them (covered), or is at
+least one expected fact missing or contradicted (not_covered)?"""
+
+CONVERSATION_EXPECTED_FACTS_PROMPT = """You are an expert evaluator checking whether the
+conversation covers every expected fact.
+
+<rubric>
+COVERED - Every expected fact is present in the agent's replies (rephrasing is fine), and no reply
+contradicts any of them. If no expected facts are provided, answer covered.
+
+NOT_COVERED - At least one expected fact is missing from the agent's replies or contradicted by them.
+</rubric>
+Consider the agent's replies across the whole conversation, not only the final one. Judge only the
+agent's replies: lines prefixed with [history] are seeded conversation history planted before the
+agent run, so a fact that appears only in seeded history does not count as covered.
+
+<data>
+<expected_facts>
+{{expected_facts}}
+</expected_facts>
+
+<conversation>
+{{conversation}}
+</conversation>
+</data>
+
+Does the conversation cover every expected fact without contradicting them (covered), or is at
 least one expected fact missing or contradicted (not_covered)?"""
 
 GUIDELINES_PROMPT = """You are an expert evaluator checking whether the response follows the guidelines it was given.
@@ -606,6 +655,33 @@ def _build_completeness_evaluators(config: PhoenixEvaluationConfig) -> list[Clie
         return []
     evaluator = CompletenessEvaluator(llm=_judge_llm(config, config.evaluators.completeness))
     return [_bind_evaluator(evaluator, {"conversation": _conversation})]
+
+
+def _build_conversation_expected_facts_evaluators(config: PhoenixEvaluationConfig) -> list[ClientEvaluator]:
+    """Build the custom `conversation_expected_facts` evaluator(s), if enabled.
+
+    Judges the full multi-turn conversation (every agent reply) against the record's expected
+    facts, with the seeded history annotated as context rather than agent output. Applies only
+    to records that exercise the conversation record shape dimensions (``has_multiple_user_turns``
+    or ``has_seeded_history``): single-turn records are already judged on the final reply by
+    the `expected_facts` evaluator.
+    """
+    if not config.evaluators.conversation_expected_facts.enabled:
+        return []
+    evaluator = _custom_evaluator(
+        config,
+        "conversation_expected_facts",
+        CONVERSATION_EXPECTED_FACTS_PROMPT,
+        {"covered": 1.0, "not_covered": 0.0},
+        config.evaluators.conversation_expected_facts,
+    )
+    return [
+        _bind_evaluator(
+            evaluator,
+            {"expected_facts": _expected_facts, "conversation": _conversation},
+            _all_applicable(_any_expected_field("expected_facts"), _conversation_record()),
+        )
+    ]
 
 
 def _build_conciseness_evaluators(config: PhoenixEvaluationConfig) -> list[ClientEvaluator]:
@@ -833,6 +909,7 @@ class EvaluatorType(str, Enum):
     """The evaluator types; one per entry of the `evaluators` config."""
 
     COMPLETENESS = "completeness"
+    CONVERSATION_EXPECTED_FACTS = "conversation_expected_facts"
     CONCISENESS = "conciseness"
     CORRECTNESS = "correctness"
     EXPECTED_FACTS = "expected_facts"
@@ -852,6 +929,7 @@ class EvaluatorType(str, Enum):
 # The evaluator builder per evaluator type, referenced by name. Keep these in alphabetical order.
 _EVALUATOR_BUILDERS: dict[EvaluatorType, EvaluatorBuilder] = {
     EvaluatorType.COMPLETENESS: _build_completeness_evaluators,
+    EvaluatorType.CONVERSATION_EXPECTED_FACTS: _build_conversation_expected_facts_evaluators,
     EvaluatorType.CONCISENESS: _build_conciseness_evaluators,
     EvaluatorType.CORRECTNESS: _build_correctness_evaluators,
     EvaluatorType.EXPECTED_FACTS: _build_expected_facts_evaluators,

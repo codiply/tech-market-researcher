@@ -5,6 +5,8 @@ judge_model_name: omlx.Qwen3.8-27B-oQ4e-mtp
 scorers:
   completeness:
     enabled: true
+  conversation_expected_facts:
+    enabled: true
   conversation_guidelines:
     enabled: true
   correctness:

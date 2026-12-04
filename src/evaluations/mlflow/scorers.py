@@ -1,4 +1,11 @@
-"""Builds the list of MLflow scorers from the evaluation config."""
+"""Builds the list of MLflow scorers from the evaluation config.
+
+Applicability: records a scorer cannot judge get a ``NOT_APPLICABLE`` assessment. Most scorers
+delegate that check to an applicability closure via ``wrap``; the conversation-level scorers
+(``conversation_expected_facts``, ``conversation_guidelines``) instead gate inline in the scorer
+body, because the ``is_conversation_record`` gate and the transcript rendering both read the
+record's messages.
+"""
 
 import logging
 from collections.abc import Sequence
@@ -59,6 +66,7 @@ class ScorerType(str, Enum):
     """The scorer types; one per entry of the `scorers` config."""
 
     COMPLETENESS = "completeness"
+    CONVERSATION_EXPECTED_FACTS = "conversation_expected_facts"
     CONVERSATION_GUIDELINES = "conversation_guidelines"
     CORRECTNESS = "correctness"
     EQUIVALENCE = "equivalence"
@@ -231,6 +239,55 @@ def _build_completeness_scorers(config: MlflowEvaluationConfig) -> list[Scorer]:
             _always_applicable,
         )
     ]
+
+
+def _build_conversation_expected_facts_scorers(config: MlflowEvaluationConfig) -> list[Scorer]:
+    """Build the `conversation_expected_facts` scorer(s), if enabled.
+
+    Judges the full multi-turn conversation (every agent reply) against the record's expected
+    facts, with the seeded history annotated as context rather than agent output. Applies only
+    to records that exercise the conversation record shape dimensions (``has_multiple_user_turns``
+    or ``has_seeded_history``): single-turn records are already judged on the final reply by
+    the response-level scorers.
+    """
+    scorer_config = config.scorers.conversation_expected_facts
+    if not scorer_config.enabled:
+        return []
+    question = (
+        "Does the conversation as a whole cover every provided expected fact, considering every "
+        "reply the agent gave rather than only the final one?\n"
+        "<expected_facts>\n{{expected_facts}}\n</expected_facts>\n"
+        "<conversation>\n{{conversation}}\n</conversation>\n"
+        "Answer no if any expected fact is missing from the agent's replies or contradicted by them."
+    )
+
+    @scorer(
+        name="conversation_expected_facts",
+        description="Scores whether the full multi-turn conversation covers the record's expected facts.",
+        timeout=SCORER_TIMEOUT_SECONDS,
+    )
+    def conversation_expected_facts(inputs=None, outputs=None, expectations=None, _trace=None):
+        if outputs is None:
+            return NOT_APPLICABLE
+        if not _has_expectation(expectations, "expected_facts"):
+            return NOT_APPLICABLE
+        record_messages = get_field(inputs, "messages") or []
+        if not is_conversation_record(record_messages):
+            return NOT_APPLICABLE
+        messages = outputs.get("messages", []) if isinstance(outputs, dict) else []
+        facts = "\n".join(f"- {fact}" for fact in get_field_list(expectations, "expected_facts"))
+        feedback = meets_guidelines(
+            guidelines=[question],
+            context={
+                "expected_facts": facts,
+                "conversation": render_conversation(messages, seed_message_count(record_messages)),
+            },
+            name="conversation_expected_facts",
+            model=_judge_model(config, scorer_config),
+        )
+        return str(feedback.value)
+
+    return [conversation_expected_facts]
 
 
 def _build_conversation_guidelines_scorers(config: MlflowEvaluationConfig) -> list[Scorer]:
@@ -571,6 +628,7 @@ def _build_tool_call_efficiency_scorers(config: MlflowEvaluationConfig) -> list[
 # The scorers builder per scorer type, referenced by name. Keep these in alphabetical order.
 _SCORERS_BUILDERS: dict[ScorerType, ScorersBuilder] = {
     ScorerType.COMPLETENESS: _build_completeness_scorers,
+    ScorerType.CONVERSATION_EXPECTED_FACTS: _build_conversation_expected_facts_scorers,
     ScorerType.CONVERSATION_GUIDELINES: _build_conversation_guidelines_scorers,
     ScorerType.CORRECTNESS: _build_correctness_scorers,
     ScorerType.EQUIVALENCE: _build_equivalence_scorers,
