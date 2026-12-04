@@ -26,6 +26,12 @@ Inspect an MLflow evaluation run and find issues with the **evaluation dataset**
 3. Read the full output and analyze it with your judgment. You are looking for problems in the evaluation itself — in the dataset/records or in the scorers — while assuming the agent is fixed. Cross-check the pieces against each other: the dataset records, the per-record assessments, the rationales, and the run-level metrics, and use your own judgment to decide what is wrong and why.
 4. Report your findings to the user: a list of issues, each with evidence from the output (record indices, error messages, metric values) and which part of the evaluation it affects (dataset or scorers). If nothing is wrong, say so, noting anything suspicious you could not conclusively attribute.
 
+## Reading the output
+
+- Dataset records are printed with their `unique_id` tag in brackets (what `--record-filter` matches) and their shape (`conversation` or `single-turn`).
+- A `not_applicable` assessment means the scorer's applicability gate excluded the record (a missing expectation or the wrong record shape). If every assessment of a scorer is `not_applicable`, its scoring path never ran — the selected records don't satisfy its gate; pick records that do, using the dataset section above.
+- The agent's own gateway LLM calls can log as standalone single-span `CHAT_MODEL` traces alongside the run traces; the script folds them into the TRACES header instead of printing them. They are agent-tracing artifacts, not scorer or judge calls.
+
 ## Rules
 
 - Do not modify the agent implementation or its config to "fix" findings; this skill diagnoses the evaluation.

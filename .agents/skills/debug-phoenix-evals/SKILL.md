@@ -29,6 +29,10 @@ All access is through the Phoenix client / REST API only. Do not connect to or q
 3. Read the full output and analyze it with your judgment. You are looking for problems in the evaluation itself — in the dataset/examples or in the evaluators — while assuming the agent is fixed. Cross-check the pieces against each other: the dataset examples, the agent outputs, the evaluator results and explanations, and the run-level counts, and use your own judgment to decide what is wrong and why. Check that every configured evaluator appears in the summary — a whole evaluator missing from the results (e.g. all its judge invocations failed) is itself a finding, distinct from per-record errors.
 4. Report your findings to the user: a list of issues, each with evidence from the output (example indices, error messages, result values) and which part of the evaluation it affects (dataset or evaluators). If nothing is wrong, say so, noting anything suspicious you could not conclusively attribute.
 
+## Reading the output
+
+- Dataset examples are printed with their id in brackets (what `--example-filter` matches) and their shape (`conversation` or `single-turn`).
+
 ## Rules
 
 - Do not modify the agent implementation or its config to "fix" findings; this skill diagnoses the evaluation.

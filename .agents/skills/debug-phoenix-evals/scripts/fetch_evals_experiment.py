@@ -18,6 +18,7 @@ import sys
 
 import httpx
 from phoenix.client import Client
+from phoenix.client.__generated__ import v1
 
 PHOENIX_SERVER_URI = os.environ.get("PHOENIX_SERVER_URI", "http://localhost:6006").rstrip("/")
 RUN_NAME_PREFIX = "evals-"
@@ -63,8 +64,14 @@ def final_output(run) -> str:
     return str(output)[:RESPONSE_MAX]
 
 
+def example_shape(example: v1.DatasetExample) -> str:
+    """Return 'conversation' or 'single-turn' from the example's message roles."""
+    roles = [message.get("role") for message in example["input"].get("messages", []) if isinstance(message, dict)]
+    return "conversation" if roles.count("user") > 1 or "assistant" in roles else "single-turn"
+
+
 def print_dataset_examples(client: Client, experiment) -> dict[str, int]:
-    """Print the dataset version used by the experiment with its example inputs and expected outputs."""
+    """Print the dataset version used by the experiment with its examples' ids, shape, inputs and expected outputs."""
     # Use the version the experiment ran against, not the latest one, since re-bootstrapping
     # re-creates the dataset and the run's example ids point at the older version.
     dataset = client.datasets.get_dataset(dataset=experiment["dataset_id"], version_id=experiment["dataset_version_id"])
@@ -73,7 +80,7 @@ def print_dataset_examples(client: Client, experiment) -> dict[str, int]:
     for i, example in enumerate(dataset.examples):
         input_preview = json.dumps(example["input"], default=str)[:300]
         expected_preview = json.dumps(example["output"], default=str)[:300]
-        print(f"  example {i}: input={input_preview}")
+        print(f"  example {i} [{example['id']}] ({example_shape(example)}): input={input_preview}")
         print(f"             expected={expected_preview}")
         # Task runs reference the example's node_id, not its (possibly external) id.
         index_by_example[example["id"]] = i

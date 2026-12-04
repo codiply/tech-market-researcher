@@ -88,15 +88,44 @@ def run_id_of(trace) -> str | None:
     return value.rsplit("/", 1)[-1] or None
 
 
+def record_shape(record) -> str:
+    """Return 'conversation' or 'single-turn' from the record's message roles."""
+    inputs = record.inputs or {}
+    roles = [message.get("role") for message in inputs.get("messages", []) if isinstance(message, dict)]
+    return "conversation" if roles.count("user") > 1 or "assistant" in roles else "single-turn"
+
+
 def print_dataset_records(client: mlflow.MlflowClient, experiment_id: str) -> None:
-    """Print all datasets of the experiment with their record inputs and expectations."""
+    """Print all datasets of the experiment with their records' unique ids, shape, inputs and expectations."""
     print("\nDATASETS IN EXPERIMENT")
     for dataset in client.search_datasets(experiment_ids=[experiment_id]):
         data = client.get_dataset(dataset.dataset_id)
         print(f"\nDataset '{dataset.name}' ({len(data.records)} records):")
         for i, record in enumerate(data.records):
-            print(f"  record {i}: inputs={json.dumps(record.inputs, default=str)[:300]}")
+            unique_id = (record.tags or {}).get("unique_id", "(none)")
+            inputs_preview = json.dumps(record.inputs, default=str)[:300]
+            print(f"  record {i} [{unique_id}] ({record_shape(record)}): inputs={inputs_preview}")
             print(f"            expectations={json.dumps(record.expectations, default=str)[:300]}")
+
+
+def is_standalone_llm_trace(trace) -> bool:
+    """True when the trace is a bare LLM call rather than an agent-run trace.
+
+    The agent's own gateway LLM calls log as standalone traces alongside the evaluation
+    run's trace: a single CHAT_MODEL span, no assessments, and a bare ``eval-…`` session.
+    Run traces are created inside the harness's ``evals:``-prefixed session scope, so a
+    trace whose session carries that prefix (or has no session) is never classified as
+    standalone.
+    """
+    metadata = trace.info.to_dict().get("trace_metadata") or {}
+    session = str(metadata.get("mlflow.trace.session") or "")
+    if not session or session.startswith("evals:"):
+        return False
+    if trace.search_assessments():
+        return False
+    spans = trace.search_spans()
+    span_types = {span.attributes.get("mlflow.spanType") for span in spans}
+    return len(spans) <= 1 and span_types <= {"CHAT_MODEL"}
 
 
 def print_trace(index: int, trace) -> None:
@@ -162,14 +191,20 @@ def main() -> None:
     print_dataset_records(client, experiment_id)
 
     traces = [t for t in client.search_traces(locations=[experiment_id], max_results=500) if run_id_of(t) == run_id]
-    print(f"\nTRACES ({len(traces)})")
+    run_traces = [trace for trace in traces if not is_standalone_llm_trace(trace)]
+    standalone = len(traces) - len(run_traces)
+    header = f"\nTRACES ({len(run_traces)} record runs"
+    if standalone:
+        header += f"; {standalone} standalone agent LLM call(s) omitted"
+    header += ")"
+    print(header)
     summary: dict[str, dict[str, int]] = {}
     errors: dict[str, dict[str, int]] = {}
-    for i, trace in enumerate(traces):
+    for i, trace in enumerate(run_traces):
         print_trace(i, trace)
         print_assessments(trace, summary, errors)
 
-    print_summary(summary, errors, len(traces))
+    print_summary(summary, errors, len(run_traces))
 
 
 if __name__ == "__main__":
