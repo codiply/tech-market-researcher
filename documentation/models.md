@@ -10,6 +10,7 @@ Models on the local [OMLX](https://omlx.ai/) server are identified by the reposi
 | --- | --- | --- |
 | `omlx.Qwen3.8-27B-oQ4e-mtp` | `Qwen3.8-27B-oQ4e-mtp` | Default agent model ([Jundot/Qwen3.8-27B-oQ4e-mtp](https://huggingface.co/Jundot/Qwen3.8-27B-oQ4e-mtp), [Qwen 3.8](https://huggingface.co/Qwen)) |
 | `omlx.Qwen3.6-35B-A3B-oQ4e-mtp` | `Qwen3.6-35B-A3B-oQ4e-mtp` | [Jundot/Qwen3.6-35B-A3B-oQ4e-mtp](https://huggingface.co/Jundot/Qwen3.6-35B-A3B-oQ4e-mtp), [Qwen 3.6](https://huggingface.co/Qwen) |
+| `omlx.Inkling-2-Mini-oQ4e-mtp` | `Inkling-2-Mini-oQ4e-mtp` | [mlx-community/Inkling-2-Mini-oQ4e-mtp](https://huggingface.co/mlx-community/Inkling-2-Mini-oQ4e-mtp), quantization of [Thinking Machines Inkling 2 Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini) |
 | `bedrock.eu.amazon.nova-micro-v1` | `eu.amazon.nova-micro-v1:0` | [Nova Micro model card](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-nova-micro.html) on [Bedrock](https://aws.amazon.com/bedrock/) |
 | `bedrock.eu.amazon.nova-2-lite-v1` | `eu.amazon.nova-2-lite-v1:0` | [Nova 2 Lite model card](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-nova-2-lite.html) on [Bedrock](https://aws.amazon.com/bedrock/) |
 | `bedrock.eu.amazon.nova-pro-v1` | `eu.amazon.nova-pro-v1:0` | [Nova Pro model card](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-nova-pro.html) on [Bedrock](https://aws.amazon.com/bedrock/) |

@@ -20,6 +20,9 @@ mlflow:
     - name: omlx.Qwen3.6-35B-A3B-oQ4e-mtp
       model_name: Qwen3.6-35B-A3B-oQ4e-mtp
       api_key_name: omlx-server
+    - name: omlx.Inkling-2-Mini-oQ4e-mtp
+      model_name: Inkling-2-Mini-oQ4e-mtp
+      api_key_name: omlx-server
     - name: bedrock.eu.amazon.nova-micro-v1
       model_name: eu.amazon.nova-micro-v1:0
       api_key_name: bedrock-eu
