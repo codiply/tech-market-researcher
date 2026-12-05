@@ -16,7 +16,7 @@ All access is through the Phoenix client / REST API only. Do not connect to or q
    - **Otherwise, run a fresh evaluation first**:
      - Make sure the docker compose stack is up: `./stack.sh ps`; if not, `./stack.sh up -d`.
      - Confirm the evaluation dataset has been bootstrapped (fresh stacks run the bootstrap automatically; re-run with `./stack.sh bootstrap` if a dataset is missing).
-     - Run the evaluation from the repo root: `uv run evals --platform phoenix`. Honor flags the user gave, e.g. `--evals-config-name`, `--agent-config-name`; otherwise use the defaults. This blocks until the experiment finishes; the experiment is named `evals-<timestamp>` and is attached to the dataset named in the evaluation config (`config/evaluations/phoenix/<name>.yaml`).
+     - Run the evaluation from the repo root: `uv run evals --platform phoenix`. Honor flags the user gave, e.g. `--evals-config-name`, `--agent-config-name`, `--example-filter`, `--evaluator-filter`; otherwise use the defaults. This blocks until the experiment finishes; the experiment is named `evals-<timestamp>` and is attached to the dataset named in the evaluation config (`config/evaluations/phoenix/<name>.yaml`).
 2. Fetch the experiment data (from the repo root):
 
    ```bash
@@ -28,6 +28,15 @@ All access is through the Phoenix client / REST API only. Do not connect to or q
    - The summary only covers evaluators that logged results; an evaluator that logged nothing is absent from it, so cross-check the evaluators listed in the evaluation config (`config/evaluations/phoenix/*.yaml`) against the summary and treat any missing one as a likely failure.
 3. Read the full output and analyze it with your judgment. You are looking for problems in the evaluation itself — in the dataset/examples or in the evaluators — while assuming the agent is fixed. Cross-check the pieces against each other: the dataset examples, the agent outputs, the evaluator results and explanations, and the run-level counts, and use your own judgment to decide what is wrong and why. Check that every configured evaluator appears in the summary — a whole evaluator missing from the results (e.g. all its judge invocations failed) is itself a finding, distinct from per-record errors.
 4. Report your findings to the user: a list of issues, each with evidence from the output (example indices, error messages, result values) and which part of the evaluation it affects (dataset or evaluators). If nothing is wrong, say so, noting anything suspicious you could not conclusively attribute.
+
+## Targeted runs
+
+A full run over all examples and evaluators is not always needed. When the scope is clear, restrict the run instead, so it finishes faster and the output stays focused:
+
+- **Debugging a specific evaluator** — e.g. the user is working on an evaluator or names one: run the eval with `--evaluator-filter <name>` (names are the keys under `evaluators:` in the evals config, `config/evaluations/phoenix/<name>.yaml`) so only that evaluator runs. Add `--example-filter` patterns to include only examples that exercise it, i.e. examples whose input/expected output satisfy its applicability gate — the dataset section of the fetch output shows each example's input and expected output. If you cannot tell which examples exercise it, do a full run first and look at which runs recorded no evaluation for it.
+- **Debugging a specific example** — the user points at one (or a few) examples: run with `--example-filter <id>` (repeatable; globs work). Do not add an evaluator filter: let all configured evaluators run; an evaluator that does not apply to that example records no evaluation, which is expected, not a failure.
+
+Suggest the targeted mode when the context makes it obviously useful: if the user mentions an evaluator they are working on, offer to run just that evaluator; if the user points at a failing example, offer to run just that example.
 
 ## Reading the output
 

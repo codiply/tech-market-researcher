@@ -14,7 +14,7 @@ Inspect an MLflow evaluation run and find issues with the **evaluation dataset**
    - **Otherwise, run a fresh evaluation first**:
      - Make sure the docker compose stack is up: `./stack.sh ps`; if not, `./stack.sh up -d`.
      - Confirm the evaluation dataset has been bootstrapped (fresh stacks run the bootstrap automatically; re-run with `./stack.sh bootstrap` if a dataset is missing).
-     - Run the evaluation from the repo root: `uv run evals --platform mlflow`. Honor flags the user gave, e.g. `--evals-config-name`, `--agent-config-name`; otherwise use the defaults. This blocks until the run finishes; the run is named `evals-<timestamp>` and lives in the experiment named by the evaluation config (`config/evaluations/mlflow/<name>.yaml`).
+     - Run the evaluation from the repo root: `uv run evals --platform mlflow`. Honor flags the user gave, e.g. `--evals-config-name`, `--agent-config-name`, `--record-filter`, `--scorer-filter`; otherwise use the defaults. This blocks until the run finishes; the run is named `evals-<timestamp>` and lives in the experiment named by the evaluation config (`config/evaluations/mlflow/<name>.yaml`).
 2. Fetch the run data (from the repo root):
 
    ```bash
@@ -25,6 +25,15 @@ Inspect an MLflow evaluation run and find issues with the **evaluation dataset**
    - The output contains the run's metrics, the dataset's records (inputs + expectations), the per-record scorer assessments (with error messages and rationales for failing "no" verdicts), and a summary of scorer outcomes across all records, flagging scorers that failed on every record (those log no metric at all).
 3. Read the full output and analyze it with your judgment. You are looking for problems in the evaluation itself — in the dataset/records or in the scorers — while assuming the agent is fixed. Cross-check the pieces against each other: the dataset records, the per-record assessments, the rationales, and the run-level metrics, and use your own judgment to decide what is wrong and why.
 4. Report your findings to the user: a list of issues, each with evidence from the output (record indices, error messages, metric values) and which part of the evaluation it affects (dataset or scorers). If nothing is wrong, say so, noting anything suspicious you could not conclusively attribute.
+
+## Targeted runs
+
+A full run over all records and scorers is not always needed. When the scope is clear, restrict the run instead, so it finishes faster and the output stays focused:
+
+- **Debugging a specific scorer** — e.g. the user is working on a scorer or names one: run the eval with `--scorer-filter <name>` (names are the keys under `scorers:` in the evals config, `config/evaluations/mlflow/<name>.yaml`) so only that scorer runs. Add `--record-filter` patterns to include only records that exercise it, i.e. records whose shape and expectations satisfy its applicability gate — the dataset section of the fetch output shows each record's shape and expectations. If you cannot tell which records exercise it, do a full run first and look at which records' assessments came back `not_applicable`.
+- **Debugging a specific record** — the user points at one (or a few) records: run with `--record-filter <unique_id>` (repeatable; globs work). Do not add a scorer filter: let all configured scorers run; some reporting `not_applicable` on that record is expected, not a failure.
+
+Suggest the targeted mode when the context makes it obviously useful: if the user mentions a scorer they are working on, offer to run just that scorer; if the user points at a failing record, offer to run just that record.
 
 ## Reading the output
 
