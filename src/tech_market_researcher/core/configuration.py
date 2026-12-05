@@ -31,6 +31,8 @@ from tech_market_researcher.core.constants import (
     DEBUG_CONFIG_LATEST_FOLDER,
     DEBUG_DUMP_RENDERED_CONFIGS_ENV_VAR,
     DEFAULT_CONFIG_NAME,
+    MODEL_PROVIDER_KIND_BEDROCK_AWS_CREDENTIALS,
+    MODEL_PROVIDER_KIND_OPENAI_COMPATIBLE,
 )
 from tech_market_researcher.core.environment import env_flag_is_true
 from tech_market_researcher.core.errors import ConfigurationError
@@ -45,25 +47,48 @@ SKILL_BUNDLE_COMPONENT_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 
 class ModelProviderConfig(BasePydanticModel):
-    """Connection settings for a model provider."""
+    """Connection settings for a model provider.
 
+    Two kinds are supported: ``openai_compatible`` (the default) reaches the provider over
+    HTTP using ``base_url`` and an API key; ``bedrock_aws_credentials`` calls AWS Bedrock directly with
+    ``boto3``, using the credentials from boto3's default provider chain and the required
+    ``region_name``.
+    """
+
+    kind: Literal["openai_compatible", "bedrock_aws_credentials"] = MODEL_PROVIDER_KIND_OPENAI_COMPATIBLE
     base_url: str | None = None
     base_url_env_var_name: str | None = None
     api_key_env_var_name: str | None = None
+    region_name: str | None = None
 
     @model_validator(mode="after")
-    def _check_base_url(self) -> "ModelProviderConfig":
-        if (self.base_url is None) == (self.base_url_env_var_name is None):
-            raise ConfigurationError("model provider requires exactly one of base_url or base_url_env_var_name")
+    def _check_kind_fields(self) -> "ModelProviderConfig":
+        if self.kind == MODEL_PROVIDER_KIND_OPENAI_COMPATIBLE:
+            if (self.base_url is None) == (self.base_url_env_var_name is None):
+                raise ConfigurationError(
+                    "openai_compatible model provider requires exactly one of base_url or base_url_env_var_name"
+                )
+        elif self.region_name is None:
+            raise ConfigurationError("bedrock_aws_credentials model provider requires region_name")
         return self
 
     @property
     def resolved_base_url(self) -> str:
         """Base URL, taken from the literal value or the env var base_url_env_var_name."""
+        assert self.kind == MODEL_PROVIDER_KIND_OPENAI_COMPATIBLE  # Only openai_compatible providers have a base URL
         if self.base_url is not None:
             return self.base_url
-        assert self.base_url_env_var_name is not None  # Validated by _check_base_url
+        assert self.base_url_env_var_name is not None  # Validated by _check_kind_fields
         return os.environ[self.base_url_env_var_name]
+
+    @property
+    def resolved_region_name(self) -> str:
+        """Region name, required for bedrock_aws_credentials providers by _check_kind_fields."""
+        assert (
+            self.kind == MODEL_PROVIDER_KIND_BEDROCK_AWS_CREDENTIALS
+        )  # Only bedrock_aws_credentials providers have a region
+        assert self.region_name is not None  # Validated by _check_kind_fields
+        return self.region_name
 
     @property
     def api_key(self) -> SecretStr:
@@ -85,8 +110,18 @@ class ModelConnectionDetails(BasePydanticModel):
 
     model_name: str
     provider: str
-    base_url: str
+    kind: Literal["openai_compatible", "bedrock_aws_credentials"] = MODEL_PROVIDER_KIND_OPENAI_COMPATIBLE
+    base_url: str | None = None
+    region_name: str | None = None
     api_key: SecretStr
+
+    @model_validator(mode="after")
+    def _check_kind_fields(self) -> "ModelConnectionDetails":
+        if self.kind == MODEL_PROVIDER_KIND_OPENAI_COMPATIBLE and self.base_url is None:
+            raise ConfigurationError("openai_compatible model connection requires base_url")
+        if self.kind == MODEL_PROVIDER_KIND_BEDROCK_AWS_CREDENTIALS and self.region_name is None:
+            raise ConfigurationError("bedrock_aws_credentials model connection requires region_name")
+        return self
 
     @property
     def qualified_model_name(self) -> str:
@@ -546,10 +581,18 @@ def resolve_model_connection_details(
     if provider is None:
         available = ", ".join(sorted(model_providers))
         raise ConfigurationError(f"Unknown model provider '{model.provider}'. Available: {available}.")
+    if provider.kind == MODEL_PROVIDER_KIND_OPENAI_COMPATIBLE:
+        return ModelConnectionDetails(
+            model_name=model.name,
+            provider=model.provider,
+            base_url=provider.resolved_base_url,
+            api_key=provider.api_key,
+        )
     return ModelConnectionDetails(
         model_name=model.name,
         provider=model.provider,
-        base_url=provider.resolved_base_url,
+        kind=MODEL_PROVIDER_KIND_BEDROCK_AWS_CREDENTIALS,
+        region_name=provider.resolved_region_name,
         api_key=provider.api_key,
     )
 

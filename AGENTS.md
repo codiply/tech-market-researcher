@@ -50,6 +50,10 @@ Common evals and the MLflow evals use "record" for a dataset entry; the Phoenix 
 
 Name parameters and config fields with their unit baked in, e.g. `_seconds`, `_per_second` or `_mb`.
 
+## Reusable strings
+
+Put reusable string values (provider kinds, roles, config keys) as constants in the module's `constants.py` instead of repeating literals.
+
 ## Docstrings
 
 Short and to the point. Describe what the function does without repeating its name. Document `Args:`/`Returns:` only when something important needs to be stated (units, invariants, side effects, edge cases); otherwise omit them.

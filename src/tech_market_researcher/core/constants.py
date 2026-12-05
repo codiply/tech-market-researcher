@@ -3,6 +3,7 @@
 import re
 from importlib.metadata import version
 from pathlib import Path
+from typing import Final
 
 PACKAGE_VERSION = version("tech-market-researcher")
 PROJECT_NAME = "tech-market-researcher"
@@ -59,6 +60,11 @@ DEFAULT_TIME_ZONE = "Europe/Madrid"
 ROLE_KEY = "role"
 USER_ROLE = "user"
 ASSISTANT_ROLE = "assistant"
+
+# Provider kind reached over HTTP with a base URL and API key (see ModelProviderConfig).
+MODEL_PROVIDER_KIND_OPENAI_COMPATIBLE: Final = "openai_compatible"
+# Provider kind calling AWS Bedrock via boto3's default credential chain (see ModelProviderConfig).
+MODEL_PROVIDER_KIND_BEDROCK_AWS_CREDENTIALS: Final = "bedrock_aws_credentials"
 
 # Postgres identifiers are capped at 63 bytes, and schema names are interpolated
 # into DDL, so they must be plain identifiers within that limit.

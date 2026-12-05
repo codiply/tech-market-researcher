@@ -48,6 +48,7 @@ flowchart LR
     gateway -->|cloud model| aws
     gateway -->|ec2 model| ec2
     main -->|embeddings, not via gateway| macbook
+    main -->|embeddings, direct via boto3| aws
     main -->|LLM requests, direct| ec2
     main -->|conversation checkpoints| agent_db
     main -->|backend: on-disk filesystem| agent_fs
@@ -78,6 +79,7 @@ flowchart LR
     engines["Search engines"]
     web["Web pages"]
     macbook["MacBook (M5 Pro)<br/>OMLX server<br/>e.g. Qwen3.8-27B-oQ4e-mtp"]
+    aws["AWS Bedrock<br/>e.g. eu.amazon.nova-2-lite-v1"]
 
     main -->|search tool| searxng
     main -->|search tool - alternative| tavily
@@ -85,13 +87,14 @@ flowchart LR
     main -->|web page index tools| chroma
     main -->|web page index tools, when run from the evals| chroma_evals
     main -->|embeddings, not via gateway| macbook
+    main -->|embeddings, direct via boto3| aws
     searxng -->|queries| engines
     searxng --> valkey
 ```
 
 - **Search** — the agent's search tool uses either the local [SearXNG](https://docs.searxng.org/) metasearch backend (which fans out to many public search engines) or the [Tavily](https://tavily.com) API, one or the other.
   - It returns result titles, URLs and snippets only; a separate `fetch_page` tool fetches the content of individual pages (as markdown) when the agent needs it.
-- **Web page index** — the agent indexes web pages in the Chroma vector store and queries them with similarity search; documents are embedded by the OMLX embeddings endpoint, called directly by the agent (the AI Gateway does not proxy embeddings).
+- **Web page index** — the agent indexes web pages in the Chroma vector store and queries them with similarity search; documents are embedded by the configured embeddings model, called directly by the agent (the AI Gateway does not proxy embeddings): the OMLX embeddings endpoint by default, or AWS Bedrock (a `bedrock_aws_credentials` provider).
 - **Code interpreter** — an in-process JavaScript REPL ([QuickJS](https://quickjs.readthedocs.io/) via the [langchain-quickjs](https://pypi.org/project/langchain-quickjs/) middleware) exposes an `eval` tool for computation and data processing without a shell. By default (`mode: thread`) each conversation gets its own REPL slot, so script state persists across turns within a conversation but does not leak between conversations; `supervisor.code_interpreter.mode` can shorten the state lifetime to one full agent reply or to a single `eval` call.
   - By default the REPL has no access to the agent's filesystem backend. `supervisor.code_interpreter.backend_access` connects the REPL to the backend through its `fs` bridge (read/write/list/stat/delete); enabling it is a config validation error unless the sandbox (Kubernetes) agent backend is selected.
   - A capability section's `include_in_interpreter` setting makes that capability's tools callable from the REPL through a programmatic tool-calling bridge, subject to a per-call budget; the todo-list capability exposes its `write_todos` tool the same way. Setting `include_in_interpreter: true` on a capability that is disabled is a config validation error.

@@ -6,15 +6,17 @@ from enum import StrEnum
 from typing import cast
 from urllib.parse import urlsplit
 
+import boto3
 import chromadb
 import numpy
 from chromadb import AsyncClientAPI
 from chromadb.api.types import EmbeddingFunction
-from chromadb.utils.embedding_functions import OpenAIEmbeddingFunction
+from chromadb.utils.embedding_functions import AmazonBedrockEmbeddingFunction, OpenAIEmbeddingFunction
 from numpy.typing import NDArray
 from pydantic import BaseModel, Field
 
 from tech_market_researcher.core.configuration import ModelConnectionDetails
+from tech_market_researcher.core.constants import MODEL_PROVIDER_KIND_BEDROCK_AWS_CREDENTIALS
 
 EMBEDDINGS_MODEL_NAME_METADATA_KEY = "_embeddings_model_name"
 
@@ -69,8 +71,18 @@ async def get_client(chroma_url_env_var: str) -> AsyncClientAPI:
 def build_embedding_function(
     embeddings_model: ModelConnectionDetails,
 ) -> EmbeddingFunction[list[str] | list[NDArray[numpy.uint64 | numpy.int64 | numpy.float64]]]:
-    """Build an OpenAIEmbeddingFunction backed by the resolved embedding model."""
-    # Chroma expects an embedding function over the wider CollectionInput type; we only ever pass documents.
+    """Build the embedding function matching the resolved embedding model's provider kind.
+
+    Chroma expects an embedding function over the wider CollectionInput type; we only ever pass documents.
+    """
+    if embeddings_model.kind == MODEL_PROVIDER_KIND_BEDROCK_AWS_CREDENTIALS:
+        # Credentials come from boto3's default provider chain (env vars or ~/.aws).
+        session = boto3.Session(region_name=embeddings_model.region_name)
+        return cast(
+            EmbeddingFunction[list[str] | list[NDArray[numpy.uint64 | numpy.int64 | numpy.float64]]],
+            AmazonBedrockEmbeddingFunction(session=session, model_name=embeddings_model.model_name),
+        )
+    assert embeddings_model.base_url is not None  # Validated by ModelConnectionDetails
     return cast(
         EmbeddingFunction[list[str] | list[NDArray[numpy.uint64 | numpy.int64 | numpy.float64]]],
         OpenAIEmbeddingFunction(

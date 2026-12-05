@@ -2,6 +2,30 @@
 
 Examples of agent config settings, as they appear in the agent's YAML config. For how configs are loaded and merged, see [design.md](design.md).
 
+## Model providers
+
+Providers are declared under `model_providers`, keyed by the name referenced from `model` settings (e.g. the supervisor's model or the `webpage_indexer`'s `embeddings_model`). Two kinds are supported.
+
+OpenAI-compatible providers (the default) reach the model over HTTP. Exactly one of `base_url` or `base_url_env_var_name` is required, and `api_key_env_var_name` optionally names the env var holding the API key:
+
+```yaml
+model_providers:
+  omlx:
+    base_url_env_var_name: OMLX_BASE_URL
+    api_key_env_var_name: OMLX_API_KEY
+```
+
+Bedrock providers call the Bedrock runtime API directly with `boto3`, using the credentials from boto3's default provider chain (env vars or `~/.aws`) — no API key is read from config. The `region_name` (required) pins the AWS region:
+
+```yaml
+model_providers:
+  bedrock_aws_credentials:
+    kind: bedrock_aws_credentials
+    region_name: eu-west-1
+```
+
+Only embeddings models support the ``bedrock_aws_credentials`` kind (e.g. `amazon.titan-embed-text-v2:0` in the `webpage_indexer` config); chat models on a Bedrock provider fail at startup with a configuration error. Chat access to Bedrock-hosted models goes through the MLflow Gateway via an openai-compatible provider instead.
+
 ## Sandbox backend (Kubernetes)
 
 By default, the agent's filesystem tools are backed by an on-disk directory. Selecting the sandbox backend in the agent config instead runs the agent's file operations — and shell commands, which only the sandbox backend exposes — inside a Kubernetes pod:

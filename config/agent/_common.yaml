@@ -8,6 +8,9 @@ model_providers:
     api_key_env_var_name: OMLX_API_KEY
   ec2_inference:
     base_url_env_var_name: EC2_INFERENCE_BASE_URL
+  bedrock_aws_credentials:
+    kind: bedrock_aws_credentials
+    region_name: eu-west-1
 supervisor:
   system_prompt: |-
     You are a Tech Market Researcher.
