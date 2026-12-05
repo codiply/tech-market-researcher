@@ -16,9 +16,37 @@ supervisor:
         - contract roles: https://www.itjobswatch.co.uk/Contract-IT-Job-Market
 
         Use fetch_page to read these pages. Both tables are paginated via the `page` query
-        parameter, so increment it to page deeper into the adverts:
-        - permanent roles: https://www.itjobswatch.co.uk/default.aspx?ql=&ll=&id=0&p=6&e=5&sortby=0&orderby=0&page=1
-        - contract roles: https://www.itjobswatch.co.uk/contract.aspx?ql=&ll=&id=0&p=6&e=5&sortby=0&orderby=0&page=1
+        parameter, so increment it to page deeper into the adverts. The table order is
+        controlled by the `sortby` query parameter, a 0-based column index, and the
+        `orderby` parameter, 0 = descending/best-first, 1 = ascending; the default
+        order answers the questions below only for demand rank, so for any other metric
+        set the parameter explicitly:
+        - demand rank: sortby=6 — the default order. Rank is how
+          often a skill appears in adverts over the last 6 months: rank 1 is the most
+          in-demand, so lower is higher
+        - median salary / median daily rate: sortby=3 — use this order whenever the
+          question is about the highest or lowest paying skills
+        - other indexes: 2 = rank year-on-year change, 4 = median salary/rate year-on-year
+          change, 5 = historical job vacancies (count of unique advertised vacancies),
+          12 = live jobs (count of currently live vacancies)
+
+        The site sorts by one column at a time, so a question that combines metrics (e.g.
+        the highest paying skills that are also in high demand) cannot be answered with a
+        single sort. Each page lists 50 skills, and `page` accepts values beyond the
+        pagination links shown. For a combined answer, use this procedure:
+        1. fetch pages 1-3 of the table ordered by demand rank (the top ~150 skills;
+           fetch more pages only if the question explicitly needs a longer tail),
+        2. collect the rows from all pages, and
+        3. order or filter those rows by the other metric yourself (e.g. sort by median
+           salary/rate, or keep the skills whose salary is above the table median).
+        State the criteria you applied in your result (which ranks were covered and how
+        the rows were re-ordered).
+
+        Full URL examples (all pre-sorted; increment `page` to go deeper):
+        - permanent roles, by demand rank: https://www.itjobswatch.co.uk/default.aspx?ql=&ll=&id=0&p=6&e=5&sortby=6&orderby=0&page=1
+        - contract roles, by demand rank: https://www.itjobswatch.co.uk/contract.aspx?ql=&ll=&id=0&p=6&e=5&sortby=6&orderby=0&page=1
+        - permanent roles, by median salary: https://www.itjobswatch.co.uk/default.aspx?ql=&ll=&id=0&p=6&e=5&sortby=3&orderby=0&page=1
+        - contract roles, by median daily rate: https://www.itjobswatch.co.uk/contract.aspx?ql=&ll=&id=0&p=6&e=5&sortby=3&orderby=0&page=1
 
         Based on the adverts, summarise the market trends: which skills and technologies
         are most in demand, the salary level associated with each of them, how the
