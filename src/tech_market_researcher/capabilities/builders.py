@@ -256,7 +256,12 @@ WEBPAGE_INDEX_METADATA_MAPPERS = [
 async def _build_webpage_index_tools(config: ApplicationConfig, indexer: WebpageIndexerConfig) -> list[BaseTool]:
     """Build the web page index tools for the enabled indexer capability."""
     assert indexer.collection_name is not None  # Validated by WebpageIndexerConfig
-    assert indexer.embeddings_model is not None  # Validated by WebpageIndexerConfig
+    embeddings_model = indexer.embeddings_model or config.indexing.default_embeddings_model
+    if embeddings_model is None:
+        raise ConfigurationError(
+            "webpage_indexer is enabled but no embeddings model is configured; set "
+            "webpage_indexer.embeddings_model or the default indexing.default_embeddings_model"
+        )
     client = await get_client(config.indexing.chroma_url_env_var)
     return await build_index_tools(
         client,
@@ -268,7 +273,7 @@ async def _build_webpage_index_tools(config: ApplicationConfig, indexer: Webpage
             document_id_description=WEBPAGE_INDEX_DOCUMENT_ID_DESCRIPTION,
             metadata_parameters=WEBPAGE_INDEX_METADATA_PARAMETERS,
             metadata_mappers=WEBPAGE_INDEX_METADATA_MAPPERS,
-            embeddings_model=config.get_model_connection_details(indexer.embeddings_model),
+            embeddings_model=config.get_model_connection_details(embeddings_model),
             document_fetcher=_fetch_webpage_with_metadata,
             chunk_size_tokens=indexer.chunk_size_tokens,
             chunk_overlap_tokens=indexer.chunk_overlap_tokens,

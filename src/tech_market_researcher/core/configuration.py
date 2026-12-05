@@ -182,14 +182,15 @@ class WebpageIndexerConfig(ToolCapabilityConfig):
     """
 
     collection_name: str | None = None
+    # Override the default indexing embeddings model for this indexer.
     embeddings_model: ModelConfig | None = None
     chunk_size_tokens: int = 500
     chunk_overlap_tokens: int = 50
 
     @model_validator(mode="after")
     def _validate_enabled_fields(self) -> "WebpageIndexerConfig":
-        if self.enabled and (self.collection_name is None or self.embeddings_model is None):
-            msg = "webpage_indexer requires collection_name and embeddings_model when enabled"
+        if self.enabled and self.collection_name is None:
+            msg = "webpage_indexer requires collection_name when enabled"
             raise ConfigurationError(msg)
         if not 0 <= self.chunk_overlap_tokens < self.chunk_size_tokens:
             msg = "webpage_indexer chunk_overlap_tokens must be less than chunk_size_tokens"
@@ -500,6 +501,8 @@ class IndexingConfig(BasePydanticModel):
     """Vector index (Chroma) connection settings."""
 
     chroma_url_env_var: str = "CHROMA_URL"
+    # Default embeddings model for the indexers; an indexer may override it with its own embeddings_model.
+    default_embeddings_model: ModelConfig | None = None
     # What to do when an existing collection was created with a different embeddings model:
     # fail, or re-embed the collection's records with the new model (mirrors
     # EmbeddingModelMismatchBehavior; Literal here to avoid a circular import).

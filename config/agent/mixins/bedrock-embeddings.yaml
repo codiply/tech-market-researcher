@@ -1,7 +1,6 @@
-# Point the webpage indexer at the direct bedrock provider (bedrock_aws_credentials).
-supervisor:
-  capabilities:
-    webpage_indexer:
-      embeddings_model:
-        provider: bedrock_aws_credentials
-        name: amazon.titan-embed-text-v2:0
+# Point all indexers at the direct bedrock provider (bedrock_aws_credentials) by overriding the
+# default indexing embeddings model.
+indexing:
+  default_embeddings_model:
+    provider: bedrock_aws_credentials
+    name: amazon.titan-embed-text-v2:0

@@ -4,7 +4,7 @@ Examples of agent config settings, as they appear in the agent's YAML config. Fo
 
 ## Model providers
 
-Providers are declared under `model_providers`, keyed by the name referenced from `model` settings (e.g. the supervisor's model or the `webpage_indexer`'s `embeddings_model`). Two kinds are supported.
+Providers are declared under `model_providers`, keyed by the name referenced from `model` settings (e.g. the supervisor's model or the indexers' default `indexing.default_embeddings_model`). Two kinds are supported.
 
 OpenAI-compatible providers (the default) reach the model over HTTP. Exactly one of `base_url` or `base_url_env_var_name` is required, and `api_key_env_var_name` optionally names the env var holding the API key:
 
@@ -24,7 +24,7 @@ model_providers:
     region_name: eu-west-1
 ```
 
-Only embeddings models support the ``bedrock_aws_credentials`` kind (e.g. `amazon.titan-embed-text-v2:0` in the `webpage_indexer` config); chat models on a Bedrock provider fail at startup with a configuration error. Chat access to Bedrock-hosted models goes through the MLflow Gateway via an openai-compatible provider instead.
+Only embeddings models support the ``bedrock_aws_credentials`` kind (e.g. `amazon.titan-embed-text-v2:0` as the default `indexing.default_embeddings_model`); chat models on a Bedrock provider fail at startup with a configuration error. Chat access to Bedrock-hosted models goes through the MLflow Gateway via an openai-compatible provider instead.
 
 ## Sandbox backend (Kubernetes)
 
