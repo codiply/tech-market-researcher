@@ -356,6 +356,8 @@ class CodeInterpreterConfig(BasePydanticModel):
     # Give the REPL access to the agent's filesystem backend via its `fs` bridge.
     # Allowed only with the sandbox agent backend (see SupervisorConfig).
     backend_access: bool = False
+    # Give the REPL its dynamic subagents bridge. Off by default; enabling it is a deliberate opt-in.
+    subagents: bool = False
 
     @model_validator(mode="after")
     def _check_timeout_seconds(self) -> "CodeInterpreterConfig":

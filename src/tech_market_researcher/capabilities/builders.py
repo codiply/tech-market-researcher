@@ -113,9 +113,10 @@ def build_code_interpreter_middleware(
         return None
     logger.info(
         "adding the code interpreter middleware, with programmatic tool calling for: %s, backend access: %s, "
-        "mode: %s, timeout_seconds: %s",
+        "subagents: %s, mode: %s, timeout_seconds: %s",
         interpreter_tool_names or "no tools",
         code_interpreter.backend_access,
+        code_interpreter.subagents,
         code_interpreter.mode,
         code_interpreter.timeout_seconds,
     )
@@ -123,6 +124,7 @@ def build_code_interpreter_middleware(
     return CodeInterpreterMiddleware(
         ptc=ptc,
         fs=code_interpreter.backend_access or None,
+        subagents=code_interpreter.subagents,
         timeout=code_interpreter.timeout_seconds,
         memory_limit=round(code_interpreter.memory_limit_mb * 1024 * 1024),
         max_ptc_calls=code_interpreter.max_ptc_calls,

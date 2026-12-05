@@ -28,6 +28,7 @@ The code interpreter middleware adds a sandboxed JavaScript REPL to the supervis
 - `mode` (default `thread`): how long the variables and globals of earlier `eval` calls survive — for the whole conversation (`thread`); for one full agent reply to a user message, which spans all of its tool calls and LLM calls (`turn`); or never, with each `eval` running in a fresh REPL (`call`).
 - `capture_console` (default `true`): buffer `console.log/warn/error` calls into stdout blocks alongside the eval result.
 - `max_snapshot_mb` (default `null`): maximum persisted REPL snapshot size, in MiB; `null` leaves it unbounded.
+- `subagents` (default `false`): give the REPL its dynamic subagents bridge; set `true` to opt in.
 
 By default, the code interpreter's REPL has no access to the agent's filesystem backend. `supervisor.code_interpreter.backend_access` gives the REPL an `fs` bridge (read, write, list, stat, and delete) to the backend. It is a config validation error unless the [sandbox backend](#sandbox-backend-kubernetes) is selected, so the REPL can only ever reach the pod's filesystem, never the host:
 

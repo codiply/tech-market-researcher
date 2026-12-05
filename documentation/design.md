@@ -95,6 +95,7 @@ flowchart LR
 - **Code interpreter** — an in-process JavaScript REPL ([QuickJS](https://quickjs.readthedocs.io/) via the [langchain-quickjs](https://pypi.org/project/langchain-quickjs/) middleware) exposes an `eval` tool for computation and data processing without a shell. By default (`mode: thread`) each conversation gets its own REPL slot, so script state persists across turns within a conversation but does not leak between conversations; `supervisor.code_interpreter.mode` can shorten the state lifetime to one full agent reply or to a single `eval` call.
   - By default the REPL has no access to the agent's filesystem backend. `supervisor.code_interpreter.backend_access` connects the REPL to the backend through its `fs` bridge (read/write/list/stat/delete); enabling it is a config validation error unless the sandbox (Kubernetes) agent backend is selected.
   - A capability section's `include_in_interpreter` setting makes that capability's tools callable from the REPL through a programmatic tool-calling bridge, subject to a per-call budget; the todo-list capability exposes its `write_todos` tool the same way. Setting `include_in_interpreter: true` on a capability that is disabled is a config validation error.
+  - The REPL's dynamic subagents bridge (`supervisor.code_interpreter.subagents`) is off by default; enabling it is a deliberate opt-in.
 
 ### Evaluation platforms
 

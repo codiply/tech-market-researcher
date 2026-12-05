@@ -1,0 +1,23 @@
+- input:
+    messages:
+    - role: user
+      content: >-
+        Research the current trends in the UK IT job market on ITJobWatch, covering both
+        permanent and contract roles: which skills are most in demand, and what salary
+        levels are associated with them. Dispatch the research to the IT job market
+        researcher from inside the code interpreter, then process its result in
+        JavaScript and present the skills as a table sorted by salary. Cite your
+        sources.
+  guidelines:
+  - The market research must come from ITJobWatch, performed by the researcher subagent
+    rather than from prior knowledge.
+  - The response must state that the research was dispatched to the researcher subagent
+    from inside the code interpreter, and that the returned skills were processed in
+    JavaScript (not re-summarized by the agent from a tool result).
+  - The response must cover both permanent and contract roles.
+  - The response must present the skills as a table sorted by salary.
+  - The response must cite the source URLs that were read.
+  expected_tool_calls:
+  - name: eval
+  tags:
+    capability_under_test: code_interpreter_subagents
