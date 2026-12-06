@@ -6,7 +6,7 @@ mlflow:
       provider: openai
       api_key_env_var_name: OMLX_API_KEY
       api_base_url_env_var_name: OMLX_BASE_URL
-    - api_key_name: bedrock-eu
+    - api_key_name: bedrock-api-key-eu
       provider: bedrock
       region_name: eu-west-1
       api_key_env_var_name: BEDROCK_API_KEY
@@ -25,13 +25,13 @@ mlflow:
       api_key_name: omlx-server
     - name: bedrock.eu.amazon.nova-micro-v1
       model_name: eu.amazon.nova-micro-v1:0
-      api_key_name: bedrock-eu
+      api_key_name: bedrock-api-key-eu
     - name: bedrock.eu.amazon.nova-2-lite-v1
       model_name: eu.amazon.nova-2-lite-v1:0
-      api_key_name: bedrock-eu
+      api_key_name: bedrock-api-key-eu
     - name: bedrock.eu.amazon.nova-pro-v1
       model_name: eu.amazon.nova-pro-v1:0
-      api_key_name: bedrock-eu
+      api_key_name: bedrock-api-key-eu
     - name: ec2.Qwen3-4B
       model_name: Qwen/Qwen3-4B
       api_key_name: ec2-inference-server
