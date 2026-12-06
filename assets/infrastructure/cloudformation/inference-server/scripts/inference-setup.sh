@@ -650,7 +650,36 @@ exec vllm serve Qwen/Qwen3-4B \
 --tool-call-parser qwen3_coder \
 --reasoning-parser qwen3
 EOF
-for f in serve.env serve-Qwen3.8-27B-FP8.sh serve-Qwen3.8-27B-NVFP4.sh serve-Qwen3-4B.sh; do
+
+# Qwen4 multimodal MoE (35B total, 3B active, 2B MTP, 1M-token window).
+# vLLM keeps the 20B N-gram table in pinned host RAM, so the instance
+# needs >= 32 GB RAM (g6e.2xlarge or larger). On the L40S (48 GB) the
+# 39.7 GB FP8 weights leave little for the KV cache, so the NVFP4 K/V
+# keeps it small and --max-model-len auto sizes the context to what fits
+# (vLLM logs the resulting length at startup).
+log "Writing $USER_HOME/serve-Qwen4-35B-A3B-FP8.sh"
+cat > "$USER_HOME/serve-Qwen4-35B-A3B-FP8.sh" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+
+source /home/ubuntu/serve.env
+
+export VLLM_USE_RUST_FRONTEND=1
+exec vllm serve Qwen/Qwen4-35B-A3B-FP8 \
+--port "$SERVING_PORT" \
+--trust-remote-code \
+--max-model-len auto \
+--gpu-memory-utilization 0.95 \
+--kv-cache-dtype nvfp4 \
+--attention-config.indexer_kv_dtype fp8 \
+--enable-prefix-caching \
+--disable-flashinfer-autotune \
+--enable-auto-tool-choice \
+--tool-call-parser qwen4 \
+--reasoning-parser qwen4 \
+--speculative-config '{"method":"mtp","num_speculative_tokens":3,"index_share_for_mtp_iteration":true}'
+EOF
+for f in serve.env serve-Qwen3.8-27B-FP8.sh serve-Qwen3.8-27B-NVFP4.sh serve-Qwen4-35B-A3B-FP8.sh serve-Qwen3-4B.sh; do
 chmod +x "$USER_HOME/$f"
 chown ubuntu:ubuntu "$USER_HOME/$f"
 done

@@ -32,7 +32,11 @@ the instance fetches at boot instead.
 The stack takes a `Model` parameter (a drop-down) that controls whether vLLM is started automatically at the end of setup:
 
 - `None` (default): install everything, but don't start a server. SSH in and run a serve script manually.
-- `Qwen3.8-27B-FP8`, `Qwen3.8-27B-NVFP4`, or `Qwen3-4B`: start the matching `serve-*.sh` right after setup finishes.
+- `Qwen4-35B-A3B-FP8`, `Qwen3.8-27B-FP8`, `Qwen3.8-27B-NVFP4`, or `Qwen3-4B`: start the matching `serve-*.sh` right after setup finishes.
+
+`Qwen4-35B-A3B-FP8` is a MoE model that keeps its 20B N-gram table in pinned host RAM (20.5 GB), so it needs >= 32 GB of RAM: Auto instance selection picks `g6e.2xlarge`, and an explicit `InstanceType` override must be `g6e.2xlarge` or larger.
+
+On the L40S the context length is sized automatically to fit the 48 GB of VRAM (vLLM logs the resulting `--max-model-len` at startup).
 
 When a model is selected, vLLM runs as the supervised `vllm-serve` systemd service
 (it is restarted on crash and survives reboots); its logs are covered in
