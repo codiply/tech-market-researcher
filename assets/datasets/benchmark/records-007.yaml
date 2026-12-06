@@ -10,3 +10,28 @@
       document_id: https://example.com
   tags:
     capability_under_test: webpage_index_upsert
+
+- input:
+    messages:
+    - role: user
+      content: >-
+        Store the web page
+        https://docs.langchain.com/oss/python/deepagents/overview.md in the web page index,
+        so you can recall its content later without fetching it again.
+    - role: user
+      content: >-
+        Good. Without fetching the page again, tell me from the index what the Deep Agents
+        SDK quickstart shows: which package is imported, and which function creates the agent?
+  guidelines:
+  - The answer to the second turn must be obtained by querying the web page index, not by
+    fetching the web page again or by relying on prior knowledge.
+  expected_tool_calls:
+  - name: webpage_index_upsert
+    arguments:
+      document_id: https://docs.langchain.com/oss/python/deepagents/overview.md
+  - name: webpage_index_query
+  expected_facts:
+  - "The quickstart imports the deepagents package and creates the agent with the create_deep_agent function."
+  tags:
+    capability_under_test: webpage_index_upsert
+    capability_tested_in_turn: webpage_index_query
