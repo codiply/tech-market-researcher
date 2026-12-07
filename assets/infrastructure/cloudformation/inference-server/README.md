@@ -9,32 +9,35 @@ Deploying the stack requires two resources that are created manually and passed 
 
 ## Modifying the setup script
 
-The setup script lives in `scripts/inference-setup.sh` next to the template,
-not in the template itself: in plaintext it exceeds EC2's 16 KiB user-data
-limit, so the template's user-data is a small trampoline that decompresses a
-gzip+base64 blob of the script and runs it (template parameters reach the
-script via `/var/lib/inference-setup/params.env`).
+The setup script and the dashboard module live in `scripts/` next to the
+template, not in the template itself: together they exceed EC2's 16 KiB
+user-data limit in plaintext, so the template's user-data is a small
+trampoline that decompresses an xz+base64 blob of each into
+`/var/lib/inference-setup/` and runs the setup script (template parameters
+reach the script via `/var/lib/inference-setup/params.env`).
 
-After editing `scripts/inference-setup.sh`, regenerate the blob before
-deploying the stack — the generator rewrites the blob in the template and
-fails if the result exceeds the user-data limit:
+After editing `scripts/inference-setup.sh` or `scripts/inference-dashboard.py`,
+regenerate the blobs before deploying the stack — the generator rewrites
+the blob lines in the template and fails if the result exceeds the
+user-data limit:
 
 ```
 python3 generate_userdata.py
 ```
 
-The compressed blob leaves substantial headroom, so the script can keep
-growing; if it ever exceeds it (tens of KB), move the script to a file
-the instance fetches at boot instead.
+The user-data sits close to the 16384-byte base64 limit (the generator
+prints the exact size on every run): if an edit pushes it over, move the
+dashboard to a file the instance fetches at boot (e.g. from S3) rather
+than trimming further.
 
 ## Model selection
 
 The stack takes a `Model` parameter (a drop-down) that controls whether vLLM is started automatically at the end of setup:
 
 - `None` (default): install everything, but don't start a server. SSH in and run a serve script manually.
-- `Qwen4-35B-A3B-FP8`, `Qwen3.8-27B-FP8`, `Qwen3.8-27B-NVFP4`, or `Qwen3-4B`: start the matching `serve-*.sh` right after setup finishes.
+- `Qwen4-35B-A3B-NVFP4`, `Qwen3.8-27B-FP8`, `Qwen3.8-27B-NVFP4`, or `Qwen3-4B`: start the matching `serve-*.sh` right after setup finishes.
 
-`Qwen4-35B-A3B-FP8` is a MoE model that keeps its 20B N-gram table in pinned host RAM (20.5 GB), so it needs >= 32 GB of RAM: Auto instance selection picks `g6e.2xlarge`, and an explicit `InstanceType` override must be `g6e.2xlarge` or larger.
+`Qwen4-35B-A3B-NVFP4` is a MoE model that keeps its 20B N-gram table in pinned host RAM (20.5 GB), so it needs >= 32 GB of RAM: Auto instance selection picks `g6e.2xlarge`, and an explicit `InstanceType` override must be `g6e.2xlarge` or larger.
 
 On the L40S the context length is sized automatically to fit the 48 GB of VRAM (vLLM logs the resulting `--max-model-len` at startup).
 
@@ -77,8 +80,8 @@ with two pages, both reachable from the tailnet without SSH:
 - **Logs** (`/logs`): shows all of the logs below in a tabbed, auto-refreshing
   page — open `http://ec2-inference-server.<tailnet>.ts.net:8888` in a browser
 to watch setup progress. Each tab refreshes every 5 seconds; the number of
-  lines shown defaults to 500 and can be changed per tab (2000 / 10000 / All)
-  via the **Lines** selector, which is remembered between visits.
+  lines shown defaults to 500 and can be set to All per tab via the
+  **Lines** selector, which is remembered between visits.
 - **Shutdown** button on the Dashboard page: asks for confirmation (stating
   the actual consequence, since the instance knows its own shutdown
   behavior) and then runs `shutdown -h now` on the instance. What that does

@@ -1,20 +1,27 @@
 #!/usr/bin/env python3
-"""Regenerate the compressed setup-script blob in inference-server.yaml.
+"""Regenerate the compressed script blobs in inference-server.yaml.
 
-EC2 limits user-data to 16 KiB of base64, which the plaintext setup script
-exceeds. The source of truth is scripts/inference-setup.sh; this tool
-strips the bash comment lines (heredoc contents are kept), gzips and
-base64-encodes the result, and rewrites the blob in the template's
-user-data trampoline. Run it after editing the script, before deploying
-the stack:
+EC2 limits user-data to 16 KiB of base64, which the setup script plus the
+dashboard module exceed when inlined as one blob. The sources of truth are
+scripts/inference-setup.sh and scripts/inference-dashboard.py; this tool
+strips the comment lines from both (bash comments in the setup script,
+heredoc contents kept; whole-line Python comments in the dashboard,
+detected with the tokenizer so '#' lines inside the dashboard's HTML
+strings are kept), xz-compresses each file (xz beats gzip on this
+content; the xz binary is preinstalled on the AMI) and base64-encodes
+them, and rewrites the two blob lines in the template's user-data
+trampoline. Run it after editing either script, before deploying the
+stack:
 
     python3 generate_userdata.py
 """
 
 import base64
-import gzip
+import io
+import lzma
 import re
 import sys
+import tokenize
 from pathlib import Path
 
 import yaml
@@ -22,23 +29,29 @@ import yaml
 HERE = Path(__file__).resolve().parent
 TEMPLATE = HERE / "inference-server.yaml"
 SCRIPT = HERE / "scripts" / "inference-setup.sh"
-BLOB_RE = re.compile(r'echo "[^"]*" \| base64 -d \| gunzip -c > /var/lib/inference-setup/setup\.sh')
+DASHBOARD = HERE / "scripts" / "inference-dashboard.py"
+BLOB_RE = re.compile(
+    r'echo "[^"]*" \| base64 -d \| xz -d -c > /var/lib/inference-setup/(setup\.sh|inference-dashboard\.py)'
+)
 USERDATA_LIMIT_B64 = 16384
 
 
 def strip_comments(text: str) -> str:
-    """Drop bash comment lines so the compressed blob fits the user-data limit.
+    """Drop bash comment lines so the compressed blobs fit the user-data limit.
 
-    Comments are only stripped outside heredocs: their contents (shebangs,
-    Python/JS comments, systemd unit comments) are shipped as-is, and the
-    repo keeps the full commented script as the source of truth.
+    Comments are stripped everywhere, including inside the shell heredocs
+    (systemd units and serve scripts carry only documentation the blob
+    does not need); the repo keeps the full commented script as the source
+    of truth. Shebang lines are kept.
     """
     out, in_heredoc, delim = [], False, None
     for line in text.splitlines(keepends=True):
         if in_heredoc:
-            out.append(line)
             if line.strip() == delim:
+                out.append(line)
                 in_heredoc = False
+            elif not (line.lstrip().startswith("#") and not line.lstrip().startswith("#!")):
+                out.append(line)
             continue
         m = re.search(r"<<-?\s*['\"]?([A-Za-z_]+)['\"]?\s*$", line)
         if m:
@@ -47,6 +60,24 @@ def strip_comments(text: str) -> str:
         if line.lstrip().startswith("#") and not line.lstrip().startswith("#!"):
             continue
         out.append(line)
+    return "".join(out)
+
+
+def strip_py_comments(text: str) -> str:
+    """Drop whole-line Python comments, keeping the shebang.
+
+    Lines are found via the tokenizer, so '#'-starting lines inside
+    multi-line strings (the dashboard HTML carries CSS) are untouched.
+    """
+    comment_lines, prev_line = set(), 0
+    for tok in tokenize.generate_tokens(io.StringIO(text).readline):
+        if tok.type == tokenize.COMMENT and tok.start[0] != prev_line:
+            comment_lines.add(tok.start[0])
+        prev_line = tok.start[0]
+    out = []
+    for lineno, line in enumerate(text.splitlines(keepends=True), 1):
+        if lineno not in comment_lines or line.lstrip().startswith("#!"):
+            out.append(line)
     return "".join(out)
 
 
@@ -82,17 +113,24 @@ def check_limit(template_text: str) -> int:
 
 
 def main() -> None:
-    """Regenerate the compressed blob in the template and check the user-data size."""
+    """Regenerate the compressed blobs in the template and check the user-data size."""
     template = TEMPLATE.read_text()
-    script = strip_comments(SCRIPT.read_text())
-    blob = base64.b64encode(gzip.compress(script.encode(), 9)).decode()
-    if not BLOB_RE.search(template):
-        sys.exit(f"error: could not find the compressed setup-script blob in {TEMPLATE}")
-    blob_line = f'echo "{blob}" | base64 -d | gunzip -c > /var/lib/inference-setup/setup.sh'
-    template = BLOB_RE.sub(lambda _: blob_line, template, count=1)
+    sources = {
+        "setup.sh": strip_comments(SCRIPT.read_text()),
+        "inference-dashboard.py": strip_py_comments(DASHBOARD.read_text()),
+    }
+
+    def blob_line(match: re.Match) -> str:
+        name = match.group(1)
+        blob = base64.b64encode(lzma.compress(sources[name].encode())).decode()
+        return f'echo "{blob}" | base64 -d | xz -d -c > /var/lib/inference-setup/{name}'
+
+    if len(BLOB_RE.findall(template)) != len(sources):
+        sys.exit(f"error: expected {len(sources)} blob lines in {TEMPLATE}, found {len(BLOB_RE.findall(template))}")
+    template = BLOB_RE.sub(blob_line, template)
     size = check_limit(template)
     TEMPLATE.write_text(template)
-    print(f"blob written: {len(blob)} bytes of base64 (user-data total {size} / {USERDATA_LIMIT_B64})")
+    print(f"blobs written (user-data total {size} / {USERDATA_LIMIT_B64})")
 
 
 if __name__ == "__main__":
