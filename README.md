@@ -41,7 +41,7 @@ The Chroma Admin UI is stateless: its setup page (shown until you save settings,
 uv run agent_cli
 ```
 
-Starts an interactive chat REPL against the MLflow AI Gateway configured in `.env`. Flags: `--config-name` (name of the config to load; its file `<name>.yaml` is read, default `base`), `--extra-mixin` (alias `--x-mx`; mixin from `config/agent/mixins/` applied on top of the loaded config, repeatable in order, e.g. `--x-mx bedrock-nova-lite`), `--user-id`, `--session-id`, and `--time-zone` (user IANA time zone used by tools that report times, e.g. `Europe/Madrid`).
+Starts an interactive chat REPL against the MLflow AI Gateway configured in `.env`. Flags: `--config-name` (name of the config to load; its file `<name>.yaml` is read, default `dev`), `--extra-mixin` (alias `--x-mx`; mixin from `config/agent/mixins/` applied on top of the loaded config, repeatable in order, e.g. `--x-mx bedrock-nova-lite`), `--user-id`, `--session-id`, and `--time-zone` (user IANA time zone used by tools that report times, e.g. `Europe/Madrid`).
 
 Config examples (sandbox backend, subagents) are in [configuration.md](documentation/configuration.md).
 
@@ -78,7 +78,7 @@ Requires the docker compose stack to be running and the dataset to have been boo
 
 Flags:
 
-- `--agent-config-name` — name of the agent config to load, its file `<name>.yaml` will be read (default `base`)
+- `--agent-config-name` — name of the agent config to load, its file `<name>.yaml` will be read (default `dev`)
 - `--evals-config-name` — name of the evaluations config to load from `config/evaluations/<platform>/` (default `main`)
 - `--platform` — `mlflow` (default) or `phoenix`
 - `--record-filter` (alias `--example-filter`) — repeatable glob pattern matched against the records' unique ids, e.g. `benchmark/records-002/1` or `benchmark/records-002/*`; runs only the matching records

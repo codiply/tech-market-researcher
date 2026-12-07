@@ -20,7 +20,7 @@ class EvalsPlatform(str, Enum):
     """Supported evaluation platforms."""
 
     PHOENIX = "phoenix"
-    MLLFLOW = "mlflow"
+    MLFLOW = "mlflow"
 
 
-DEFAULT_EVALS_PLATFORM = EvalsPlatform.MLLFLOW
+DEFAULT_EVALS_PLATFORM = EvalsPlatform.MLFLOW

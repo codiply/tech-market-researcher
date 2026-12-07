@@ -41,7 +41,7 @@ def main() -> None:
     # top of it, gives each platform its own agent backend.
     agent_args.extra_mixins = [*agent_args.extra_mixins, EVALS_AGENT_MIXIN]
     try:
-        if eval_args.platform == EvalsPlatform.MLLFLOW:
+        if eval_args.platform == EvalsPlatform.MLFLOW:
             agent_args.extra_mixins = [*agent_args.extra_mixins, EVALS_MLFLOW_AGENT_MIXIN]
             mlflow_config = load_mlflow_config(eval_args.evals_config_name, eval_args.extra_mixins_evals)
             mlflow_evaluate(
