@@ -18,7 +18,7 @@ from evaluations.common.constants import EVALS_RUN_NAME_PREFIX
 from evaluations.common.conversation import run_conversation
 from evaluations.common.filtering import format_record_list
 from evaluations.mlflow.configuration import HarnessConfig, MlflowEvaluationConfig
-from evaluations.mlflow.scorers import build_scorers_list
+from evaluations.mlflow.scorers.builders import build_scorers_list
 from tech_market_researcher.agents.main import TechMarketResearcherAgent, create_agent
 from tech_market_researcher.core.arguments import AgentCommandLineArguments
 from tech_market_researcher.core.common import BasePydanticModel
@@ -42,7 +42,7 @@ async def _predict_fn_for(
 
     The result is the ``{"messages": [transcript]}`` shape: MLflow's built-in scorers parse the
     last message (the final reply), and the conversation scorers read the whole transcript
-    (see evaluations/mlflow/scorers.py).
+    (see the conversation scorers in evaluations/mlflow/scorers/conversation.py).
     """
     result = await run_conversation(agent, {"messages": messages, "context": context})
     return {"messages": result["conversation"]}
