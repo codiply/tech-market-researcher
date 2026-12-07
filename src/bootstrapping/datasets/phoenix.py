@@ -30,7 +30,7 @@ def to_phoenix_example(record: DatasetRecord) -> PhoenixExample:
 
     Guidelines and tags go to example metadata; the expectations go to the example output
     (the record's expected/reference output). The evaluations read both places back:
-    see the field convention documented in evaluations/phoenix/evaluators.py.
+    see the field convention documented in evaluations/phoenix/evaluators/extractors.py.
     """
     metadata: dict[str, object] = {}
     if record.guidelines:

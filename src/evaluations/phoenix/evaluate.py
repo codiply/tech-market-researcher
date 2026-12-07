@@ -17,7 +17,8 @@ from evaluations.common.constants import EVALS_RUN_NAME_PREFIX
 from evaluations.common.conversation import run_conversation
 from evaluations.common.filtering import format_record_list
 from evaluations.phoenix.configuration import PhoenixEvaluationConfig
-from evaluations.phoenix.evaluators import ApplicabilityFunction, build_evaluators_list
+from evaluations.phoenix.evaluators.applicability import ApplicabilityFunction
+from evaluations.phoenix.evaluators.builders import build_evaluators_list
 from tech_market_researcher.agents.main import TechMarketResearcherAgent, create_agent
 from tech_market_researcher.core.arguments import AgentCommandLineArguments
 from tech_market_researcher.core.common import BasePydanticModel
@@ -34,7 +35,7 @@ async def _predict_fn_for(agent: TechMarketResearcherAgent, example_input: Mappi
 
     The result is ``{"response": <final reply>, "conversation": [<role, content> ...],
     "tool_calls": [{"name", "arguments"} ...]}``; the evaluators read all three (see the field
-    convention in evaluations/phoenix/evaluators.py).
+    convention in evaluations/phoenix/evaluators/).
     """
     return await run_conversation(agent, example_input)
 

@@ -295,7 +295,7 @@ Applicability criterion per scorer (MLflow built-in names):
 - Phoenix differs from MLflow in that every logged evaluation counts toward the experiment mean and there is no `not_applicable` value to exclude from aggregation.
 - The mechanism is therefore the inverse: a record the evaluator cannot judge must log **no evaluation at all**, so the mean covers applicable records only.
 
-- Each evaluator is therefore built with an **applicability criterion** (in `src/evaluations/phoenix/evaluators.py`), evaluated per record against the example fields the evaluators read; the criterion is met when the corresponding field is present and non-empty (`user_friction` instead checks the record's message structure, as noted below).
+- Each evaluator is therefore built with an **applicability criterion** (in `src/evaluations/phoenix/evaluators/applicability.py`), evaluated per record against the example fields the evaluators read; the criterion is met when the corresponding field is present and non-empty (`user_friction` instead checks the record's message structure, as noted below).
 - Phoenix criteria are static field checks (the example fields are known ahead of the run); unlike MLflow, no judge decides applicability.
 - Every evaluator other than `task_success` additionally requires the task to have produced an output. Phoenix runs the evaluators on a failed task run (whose output is `None`) as well, and judging a missing response would log a vacuous failure, so a failed run is inapplicable for those evaluators and logs no evaluation from them. `task_success` is the exception: it runs on every run and scores 1.0/0.0 whether the task produced an output, so its mean is the task success rate.
 
