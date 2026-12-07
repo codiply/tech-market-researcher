@@ -24,7 +24,11 @@ from tech_market_researcher.integrations.chroma.common import (
     QueryResultItem,
     build_embedding_function,
 )
-from tech_market_researcher.integrations.chroma.migration import assert_not_migrating, migrate_if_needed
+from tech_market_researcher.integrations.chroma.migration import (
+    MigrateIfNeededParams,
+    assert_not_migrating,
+    migrate_if_needed,
+)
 
 DEFAULT_QUERY_N_RESULTS = 10
 
@@ -110,7 +114,16 @@ async def get_or_create_collection(
                         **(additional_metadata or {}),
                     },
                 )
-    return await migrate_if_needed(client, collection, name, embeddings_model, mismatch_behavior, additional_metadata)
+    return await migrate_if_needed(
+        client,
+        collection,
+        MigrateIfNeededParams(
+            name=name,
+            embeddings_model=embeddings_model,
+            mismatch_behavior=mismatch_behavior,
+            additional_metadata=additional_metadata,
+        ),
+    )
 
 
 async def delete_collections_with_metadata(client: AsyncClientAPI, metadata: Mapping[str, str]) -> int:

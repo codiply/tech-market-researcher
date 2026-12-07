@@ -22,6 +22,7 @@ from chromadb.api import AsyncServerAPI
 from chromadb.api.models.AsyncCollection import AsyncCollection
 from chromadb.errors import NotFoundError
 
+from tech_market_researcher.core.common import BasePydanticModel
 from tech_market_researcher.core.configuration import ModelConnectionDetails
 from tech_market_researcher.integrations.chroma._core import get_collection_by_id, safe_delete, upsert_records
 from tech_market_researcher.integrations.chroma.common import (
@@ -55,6 +56,15 @@ _MIGRATION_METADATA_KEYS = (
 # A migration marker older than this is considered stale (crashed migration) and is cleared.
 MIGRATION_LEASE_PERIOD = timedelta(hours=24)
 MIGRATION_COPY_BATCH_SIZE = 512
+
+
+class MigrateIfNeededParams(BasePydanticModel):
+    """Parameters for migrate_if_needed: the desired embeddings model and how to reconcile a mismatch."""
+
+    name: str
+    embeddings_model: ModelConnectionDetails
+    mismatch_behavior: EmbeddingModelMismatchBehavior
+    additional_metadata: Mapping[str, str] | None = None
 
 
 class CollectionStatus(StrEnum):
@@ -307,15 +317,13 @@ async def _swap_collections(
         await client.delete_collection(_migration_source_name(name))
 
 
-async def migrate_if_needed(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+async def migrate_if_needed(
     client: AsyncClientAPI,
     collection: AsyncCollection,
-    name: str,
-    embeddings_model: ModelConnectionDetails,
-    mismatch_behavior: EmbeddingModelMismatchBehavior,
-    additional_metadata: Mapping[str, str] | None,
+    params: MigrateIfNeededParams,
 ) -> AsyncCollection:
     """Return the collection, running a migration first if the embeddings model mismatches or a repair is pending."""
+    name = params.name
     status = await get_collection_status(client, collection, name)
     if status is CollectionStatus.ABSENT:
         raise CollectionGoneError(f"collection '{name}' no longer exists on the server")
@@ -324,18 +332,18 @@ async def migrate_if_needed(  # pylint: disable=too-many-arguments,too-many-posi
             f"a migration of collection '{name}' is in progress; retry once it finishes"
         )
     existing_model = collection.metadata.get(EMBEDDINGS_MODEL_NAME_METADATA_KEY)
-    if existing_model != embeddings_model.qualified_model_name or status is CollectionStatus.PENDING_REPAIR:
-        if mismatch_behavior is not EmbeddingModelMismatchBehavior.MIGRATE:
-            if existing_model != embeddings_model.qualified_model_name:
+    if existing_model != params.embeddings_model.qualified_model_name or status is CollectionStatus.PENDING_REPAIR:
+        if params.mismatch_behavior is not EmbeddingModelMismatchBehavior.MIGRATE:
+            if existing_model != params.embeddings_model.qualified_model_name:
                 raise EmbeddingsModelMismatchError(
                     f"collection '{name}' was created with embeddings model {existing_model!r}, "
-                    f"but {embeddings_model.qualified_model_name!r} was requested"
+                    f"but {params.embeddings_model.qualified_model_name!r} was requested"
                 )
             raise EmbeddingsModelMismatchError(
                 f"collection '{name}' has leftovers from a crashed embedding migration; "
                 "re-run with the migrate behavior to repair it"
             )
-        return await migrate_collection(client, collection, name, embeddings_model, additional_metadata)
+        return await migrate_collection(client, collection, name, params.embeddings_model, params.additional_metadata)
     return collection
 
 
