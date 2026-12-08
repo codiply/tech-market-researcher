@@ -169,15 +169,12 @@ uv venv --python 3.12 --seed --managed-python
 fi
 source .venv/bin/activate
 if [ "${MODEL}" = "Qwen4-35B-A3B-NVFP4" ]; then
-    # Qwen4 needs an unreleased vLLM nightly (build vllm/vllm-openai:qwen4;
-    # move to a release once one ships). Its sampling kernels are FlashInfer
-    # JIT-compiled at startup, so nvcc must be installed.
+    # Qwen4's sampling kernels are FlashInfer JIT-compiled at startup, so
+    # nvcc must be installed.
     log "Installing CUDA toolkit (nvcc for FlashInfer JIT compilation)"
     DEBIAN_FRONTEND=noninteractive apt-get install -y cuda-toolkit-13-1
-    uv pip install "https://wheels.vllm.ai/45efe472b59f4a474c84309c32c5d33ed7db78d4/vllm-0.35.0rc1.dev425%2Bg45efe472b-cp38-abi3-manylinux_2_28_x86_64.whl" --torch-backend=auto
-else
-uv pip install "vllm~=0.34.0" --torch-backend=auto
 fi
+uv pip install "vllm~=0.35.0" --torch-backend=auto
 vllm download-kernels
 log "vLLM installed (venv + kernels)"
 
