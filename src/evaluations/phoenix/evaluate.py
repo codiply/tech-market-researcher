@@ -3,7 +3,6 @@
 import asyncio
 import fnmatch
 import logging
-import os
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timezone
 from typing import Any
@@ -23,9 +22,7 @@ from tech_market_researcher.agents.main import TechMarketResearcherAgent, create
 from tech_market_researcher.core.arguments import AgentCommandLineArguments
 from tech_market_researcher.core.common import BasePydanticModel
 from tech_market_researcher.core.configuration import ApplicationConfig
-
-# The Phoenix REST API base; the UI/collector ports are documented in .env.
-PHOENIX_SERVER_URI_ENV = "PHOENIX_SERVER_URI"
+from tech_market_researcher.core.environment import phoenix_server_uri
 
 logger = logging.getLogger(__name__)
 
@@ -171,7 +168,7 @@ def phoenix_evaluate(params: PhoenixEvaluateParams) -> None:
             """Run the example's turns as one agent session and return the conversation result."""
             return await _predict_fn_for(agent, example_input)
 
-        client = AsyncClient(base_url=os.environ[PHOENIX_SERVER_URI_ENV].rstrip("/"))
+        client = AsyncClient(base_url=phoenix_server_uri())
         dataset = await client.datasets.get_dataset(dataset=config.dataset_name)
         dataset = _apply_record_filters(dataset, params.record_filters)
         async with agent:

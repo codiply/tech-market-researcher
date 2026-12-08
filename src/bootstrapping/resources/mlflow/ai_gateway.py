@@ -1,12 +1,12 @@
 """MLflow AI Gateway bootstrapping."""
 
 import logging
-import os
 
 import requests
 
 from bootstrapping.common.configuration import BootstrapConfig, BudgetPolicyConfig
 from bootstrapping.common.exceptions import BootstrapError
+from tech_market_researcher.core.environment import mlflow_server_uri
 
 logger = logging.getLogger(__name__)
 
@@ -264,7 +264,7 @@ def _create_or_update_budget_policies(server_uri: str, config: BootstrapConfig) 
 
 def bootstrap_mlflow_ai_gateway(config: BootstrapConfig) -> None:
     """Provision the AI Gateway: LLM connections, models/endpoints, budget policies."""
-    server_uri = os.environ["MLFLOW_SERVER_URI"].rstrip("/")
+    server_uri = mlflow_server_uri()
     _create_llm_connections(server_uri, config)
     _create_models_and_endpoints(server_uri, config)
     _create_or_update_budget_policies(server_uri, config)

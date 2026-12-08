@@ -1,7 +1,6 @@
 """Phoenix dataset bootstrapping via the Phoenix REST API."""
 
 import logging
-import os
 
 import httpx
 
@@ -9,6 +8,7 @@ from bootstrapping.common.configuration import BootstrapConfig, PhoenixDatasetCo
 from bootstrapping.common.exceptions import BootstrapError
 from bootstrapping.datasets.loader import load_dataset
 from bootstrapping.datasets.phoenix import PhoenixExample, to_phoenix_example
+from tech_market_researcher.core.environment import phoenix_server_uri
 
 logger = logging.getLogger(__name__)
 
@@ -60,7 +60,7 @@ def _ensure_dataset(client: httpx.Client, dataset_config: PhoenixDatasetConfig, 
 
 def bootstrap_phoenix(config: BootstrapConfig) -> None:
     """Provision Phoenix datasets from the configured local directories."""
-    base_url = os.environ["PHOENIX_SERVER_URI"].rstrip("/")
+    base_url = phoenix_server_uri()
     with httpx.Client(base_url=base_url, timeout=60.0) as client:
         for dataset_config in config.phoenix.datasets:
             _ensure_dataset(client, dataset_config, config.debugging.dump_rendered_datasets)

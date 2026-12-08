@@ -9,6 +9,29 @@ SEARXNG_URL = os.environ.get("SEARXNG_URL", "http://localhost:8384")
 # devices on the Tailscale mesh can reach them.
 TAILSCALE_HOST_NAME = os.environ.get("TAILSCALE_HOST_NAME")
 
+MLFLOW_SERVER_URI_ENV = "MLFLOW_SERVER_URI"
+PHOENIX_SERVER_URI_ENV = "PHOENIX_SERVER_URI"
+MINIO_ROOT_USER_ENV = "MINIO_ROOT_USER"
+MINIO_ROOT_PASSWORD_ENV = "MINIO_ROOT_PASSWORD"
+S3_ENDPOINT_URL_ENV = "MLFLOW_S3_ENDPOINT_URL"
+
+AI_GATEWAY_BASE_PATH = "/gateway/mlflow/v1"
+
+
+def mlflow_server_uri() -> str:
+    """The MLflow tracking server base URL, without a trailing slash."""
+    return os.environ[MLFLOW_SERVER_URI_ENV].rstrip("/")
+
+
+def phoenix_server_uri() -> str:
+    """The Phoenix server base URL, without a trailing slash."""
+    return os.environ[PHOENIX_SERVER_URI_ENV].rstrip("/")
+
+
+def ai_gateway_base_url() -> str:
+    """The MLflow AI Gateway's OpenAI-compatible base URL, as seen from this host."""
+    return mlflow_server_uri() + AI_GATEWAY_BASE_PATH
+
 
 def env_flag_is_true(env_var: str) -> bool:
     """Whether an env var is set to a truthy flag value ("true" or "1", case-insensitive)."""

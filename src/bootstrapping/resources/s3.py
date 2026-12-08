@@ -8,6 +8,11 @@ from pydantic import BaseModel, SecretStr
 
 from bootstrapping.common.configuration import BootstrapConfig
 from bootstrapping.common.exceptions import BootstrapError
+from tech_market_researcher.core.environment import (
+    MINIO_ROOT_PASSWORD_ENV,
+    MINIO_ROOT_USER_ENV,
+    S3_ENDPOINT_URL_ENV,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -21,18 +26,18 @@ class MinioCredentials(BaseModel):
 
 def _minio_credentials() -> MinioCredentials:
     """Read MinIO's root credentials from the environment."""
-    missing = [name for name in ("MINIO_ROOT_USER", "MINIO_ROOT_PASSWORD") if not os.environ.get(name)]
+    missing = [name for name in (MINIO_ROOT_USER_ENV, MINIO_ROOT_PASSWORD_ENV) if not os.environ.get(name)]
     if missing:
         raise BootstrapError(f"Missing {', '.join(missing)} in the environment; cannot authenticate to MinIO.")
     return MinioCredentials(
-        username=os.environ["MINIO_ROOT_USER"],
-        password=SecretStr(os.environ["MINIO_ROOT_PASSWORD"]),
+        username=os.environ[MINIO_ROOT_USER_ENV],
+        password=SecretStr(os.environ[MINIO_ROOT_PASSWORD_ENV]),
     )
 
 
 def _create_buckets(config: BootstrapConfig) -> None:
     """Create the configured buckets if they do not exist (idempotent)."""
-    endpoint = os.environ.get("MLFLOW_S3_ENDPOINT_URL", "http://localhost:9000")
+    endpoint = os.environ.get(S3_ENDPOINT_URL_ENV, "http://localhost:9000")
     credentials = _minio_credentials()
     s3 = boto3.client(
         "s3",

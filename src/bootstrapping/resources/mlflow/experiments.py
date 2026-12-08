@@ -1,7 +1,6 @@
 """MLflow experiment and dataset bootstrapping."""
 
 import logging
-import os
 
 import mlflow
 from mlflow.exceptions import MlflowException
@@ -10,6 +9,7 @@ from bootstrapping.common.configuration import BootstrapConfig, MlflowDatasetCon
 from bootstrapping.common.exceptions import BootstrapError
 from bootstrapping.datasets.loader import load_dataset
 from bootstrapping.datasets.mlflow import MlflowDatasetRecord, record_input_hash, to_mlflow_record
+from tech_market_researcher.core.environment import mlflow_server_uri
 
 logger = logging.getLogger(__name__)
 
@@ -91,7 +91,7 @@ def _ensure_dataset(
 
 def bootstrap_mlflow_experiments(config: BootstrapConfig) -> None:
     """Provision MLflow experiments and their evaluation datasets."""
-    mlflow.set_tracking_uri(os.environ["MLFLOW_SERVER_URI"].rstrip("/"))
+    mlflow.set_tracking_uri(mlflow_server_uri())
     client = mlflow.MlflowClient()
     try:
         for dataset_config in config.mlflow.datasets:

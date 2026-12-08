@@ -3,7 +3,6 @@
 import asyncio
 import json
 import logging
-import os
 import re
 from typing import Any
 
@@ -12,13 +11,9 @@ from phoenix.evals.llm import LLM, PromptLike
 from phoenix.evals.llm.types import ObjectGenerationMethod
 
 from evaluations.phoenix.configuration import BaseEvaluatorConfig, PhoenixEvaluationConfig
+from tech_market_researcher.core.environment import ai_gateway_base_url
 
 logger = logging.getLogger(__name__)
-
-
-# The judge talks to the OpenAI-compatible MLflow AI Gateway endpoint. Its base URL is derived
-# from the tracking server URI (see the agent's model_providers in config/agent/_common.yaml).
-GATEWAY_BASE_PATH = "/gateway/mlflow/v1"
 
 
 # Tool-calling retries: gateway judges (e.g. Bedrock's Nova Pro) occasionally ignore a forced
@@ -107,16 +102,11 @@ def _parse_json_object(text: str) -> dict[str, Any]:
     return json.loads(candidate[start : end + 1])
 
 
-def _gateway_base_url() -> str:
-    """Return the OpenAI-compatible gateway base URL as seen from this host."""
-    return os.environ["MLFLOW_SERVER_URI"].rstrip("/") + GATEWAY_BASE_PATH
-
-
 def judge_llm(config: PhoenixEvaluationConfig, evaluator_config: BaseEvaluatorConfig) -> LLM:
     """Return the judge LLM for an evaluator, honoring any per-evaluator model override."""
     return JudgeLLM(
         provider="openai",
         model=evaluator_config.model_name_override or config.judge_model_name,
-        base_url=_gateway_base_url(),
+        base_url=ai_gateway_base_url(),
         api_key="dummy",
     )

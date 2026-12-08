@@ -1,7 +1,6 @@
 """Phoenix custom LLM provider and model bootstrapping via the Phoenix GraphQL API."""
 
 import logging
-import os
 
 import httpx
 
@@ -12,6 +11,7 @@ from bootstrapping.common.configuration import (
     PhoenixModelCosts,
 )
 from bootstrapping.common.exceptions import BootstrapError
+from tech_market_researcher.core.environment import phoenix_server_uri
 
 logger = logging.getLogger(__name__)
 
@@ -206,7 +206,7 @@ def bootstrap_phoenix_settings(config: BootstrapConfig) -> None:
 
     Providers are created first: models reference their provider by name.
     """
-    base_url = os.environ["PHOENIX_SERVER_URI"].rstrip("/")
+    base_url = phoenix_server_uri()
     with httpx.Client(base_url=base_url, timeout=60.0) as client:
         for provider in config.phoenix.ai_providers:
             _ensure_provider(client, provider)

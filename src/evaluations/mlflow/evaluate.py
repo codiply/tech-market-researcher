@@ -23,6 +23,7 @@ from tech_market_researcher.agents.main import TechMarketResearcherAgent, create
 from tech_market_researcher.core.arguments import AgentCommandLineArguments
 from tech_market_researcher.core.common import BasePydanticModel
 from tech_market_researcher.core.configuration import ApplicationConfig
+from tech_market_researcher.core.environment import mlflow_server_uri
 
 logger = logging.getLogger(__name__)
 
@@ -150,7 +151,7 @@ def mlflow_evaluate(params: MlflowEvaluateParams) -> None:
     """Evaluate the agent against the MLflow dataset named by the config using its guidelines."""
     config = params.config
     _apply_harness_env(config.harness)
-    mlflow.set_tracking_uri(os.environ["MLFLOW_SERVER_URI"].rstrip("/"))
+    mlflow.set_tracking_uri(mlflow_server_uri())
     # MLflow's evaluation harness runs each record on its own short-lived event loop, but
     # the agent's async model client caches a connection pool bound to the loop it first
     # runs on; reusing that pool from a closed loop raises `RuntimeError: Event loop is
