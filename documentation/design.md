@@ -239,6 +239,8 @@ Evaluation flow, step by step:
 - **Loader** — a loader script applies filtering to the dataset and loads the records into MLflow (as a dataset) and Phoenix. It can load multiple datasets and merge them into a single MLflow or Phoenix dataset.
 - **Evals script** — runs the agent over the evaluation dataset, loading it from MLflow or Phoenix depending on the selected platform. A run can be restricted to a subset of the dataset's records, selected by their unique ids, so individual records can be debugged without running the whole dataset.
 
+An evaluation run tests three connected things: the quality of the code, the quality of the eval dataset (the benchmark), and the quality of the evals harness and evaluators. The evaluators check specific behaviors rather than just the final outcome: an evaluator can assert that a specific path was taken (such as a specific tool being called), so a record that took that path and passed tells us that path did not error. Error handling is covered as well — the `task_success` evaluator scores 0.0 for every evaluation that errored. It is the combination of these metrics, not the error rate alone, that guarantees the quality of a run.
+
 ### Representative developer sample
 
 Developers iterating on the agent need quick feedback loops, but running the full benchmark on every change is slow and expensive. An arbitrary small subset of the benchmark is no good either: it may miss the record kinds that actually exercise interesting behavior, so the feedback would not be representative.

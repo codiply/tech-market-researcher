@@ -1,5 +1,7 @@
 # Tech Market Researcher
 
+> **Demo project**: a personal agent built on the [deepagents](https://github.com/langchain-ai/deepagents) library, together with a docker compose stack of supporting services and tools, and evaluations (MLflow and Phoenix) run against it — showcasing advanced features of deepagents, MLflow, and Phoenix.
+>
 > **Built with the [Pi](https://pi.dev/) agent harness** and the Qwen3.8-27B model (Qwen 3.8, 27B parameters), used in two configurations: [Jundot/Qwen3.8-27B-oQ4e-mtp](https://huggingface.co/Jundot/Qwen3.8-27B-oQ4e-mtp) running locally on an M5 Pro MacBook via [OMLX](https://omlx.ai/), and [Qwen/Qwen3.8-27B-FP8](https://huggingface.co/Qwen/Qwen3.8-27B-FP8) served with [vLLM](https://docs.vllm.ai/) on an EC2 instance. Development was heavily human-steered, with direction given commit by commit.
 
 ## Design
@@ -87,6 +89,12 @@ Flags:
 - `--extra-mixin-agent` (alias `--x-mx-ag`) — mixin from `config/agent/mixins/` applied on top of the agent config
 
 Both extra-mixin flags are repeatable and applied in order, e.g. `uv run evals --x-mx-ev bedrock-nova-lite --x-mx-ag bedrock-nova-lite`.
+
+The evaluation suite doubles as the project's end-to-end tests: it exercises the agent's whole logic end to end, so it is the main quality check, and unit/integration tests are kept few. This is a demo, so exhaustive coverage is not the goal — unit tests would still have value, but they are not the focus.
+
+Running the evaluations is not free: every run makes LLM calls that cost money on cloud models, or time on slower local models, so the suite is run from time to time rather than on every change, which is enough to catch regressions.
+
+The evaluations test three connected things: the quality of the code, the quality of the eval dataset (the benchmark), and the quality of the evals harness and evaluators. The quality guarantee comes from a combination of metrics rather than the error rate alone (see [design.md](documentation/design.md)). Each evals platform has a skill that runs the evals and fixes issues in the code or the datasets — `debug-mlflow-evals` and `debug-phoenix-evals`; see the skills for details.
 
 ## Common commands
 

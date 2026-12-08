@@ -34,6 +34,8 @@ Add log statements to new functionality so agent runs can be diagnosed from the 
 
 Do not write new tests unless explicitly instructed to. Modifying or extending existing tests is allowed, but only by following an already established test pattern. Do not introduce new types of tests.
 
+The evals double as the project's end-to-end tests.
+
 ## Git
 
 Do not stage, unstage, or commit files, unless explicitly instructed. The user might stage files as they review your work.
