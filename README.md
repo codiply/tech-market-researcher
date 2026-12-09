@@ -53,7 +53,7 @@ Config examples (sandbox backend, subagents) are in [configuration.md](documenta
 uv run agent_gradio_app
 ```
 
-Starts a [Gradio](https://gradio.app) chat web UI for the agent on port `8899`, listening on `0.0.0.0`, so it is reachable at `http://localhost:8899`. The flags are `--config-name` and `--extra-mixin` (alias `--x-mx`; same semantics as the CLI); user id, session id and time zone are fixed to their defaults.
+Starts a [Gradio](https://gradio.app) chat web UI for the agent on port `8899`, listening on `0.0.0.0`, so it is reachable at `http://localhost:8899`. The flags are `--config-name` and `--extra-mixin` (alias `--x-mx`; same semantics as the CLI). User id, session id and time zone are selected in the UI: editable textboxes pre-filled with the defaults (the session id is a random one per server start), and the Apply button switches the agent to the conversation thread stored under that context and loads its saved messages.
 
 ### Textual App
 
