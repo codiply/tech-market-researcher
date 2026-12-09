@@ -268,12 +268,13 @@ class ChatApp(App):
             result = self._run_on_agent_loop(
                 agent.ainvoke([{"role": "user", "content": message}], context=self.runtime_context)
             )
+            self.app.call_from_thread(self._refresh_messages, result["messages"])
         # Surface any failure in the transcript instead of crashing the session.
         except Exception as error:  # pylint: disable=broad-exception-caught
             self.app.call_from_thread(self._notify, Text(f"Error: {error}", style="bold red"))
-            return
-        self.app.call_from_thread(self._refresh_messages, result["messages"])
-        self.app.call_from_thread(self._set_busy, False)
+        finally:
+            # Re-enable the composer even when the turn failed.
+            self.app.call_from_thread(self._set_busy, False)
 
     def _notify(self, message: Text) -> None:
         """Append a transient line to the transcript, used to surface errors."""
