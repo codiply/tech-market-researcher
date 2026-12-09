@@ -174,7 +174,9 @@ if [ "${MODEL}" = "Qwen4-35B-A3B-NVFP4" ]; then
     log "Installing CUDA toolkit (nvcc for FlashInfer JIT compilation)"
     DEBIAN_FRONTEND=noninteractive apt-get install -y cuda-toolkit-13-1
 fi
-uv pip install "vllm~=0.35.0" --torch-backend=auto
+# VLLM_VERSION comes from the VllmVersion stack parameter: a PyPI version
+# installs as vllm~=version, a wheel URL installs as-is.
+uv pip install $(case "${VLLM_VERSION}" in https://*) echo "${VLLM_VERSION}";; *) echo "vllm~=${VLLM_VERSION}";; esac) --torch-backend=auto
 vllm download-kernels
 log "vLLM installed (venv + kernels)"
 

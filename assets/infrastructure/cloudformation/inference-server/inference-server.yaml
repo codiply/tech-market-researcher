@@ -34,31 +34,41 @@ Metadata:
           default: '5. Model'
         Parameters:
           - Model
+          - VllmVersion
 
 Mappings:
-  # Per-model defaults, used when InstanceType or VolumeSizeGb is set to its
-  # auto value. Instances: Qwen4 keeps its 20.5 GB N-gram table in pinned
-  # host RAM, so it needs the 32 GB of g6e.2xlarge; the 27B models fit the
-  # L40S with the 16 GB of g6e.xlarge; Qwen3-4B targets the T4; with no
-  # model the cheapest instance suffices. Volumes: enough root disk for the
-  # OS, NVIDIA driver, vLLM environment (~30 GB) plus the model checkpoint
-  # in the HF cache, with headroom.
+  # Per-model defaults, used when InstanceType, VolumeSizeGb or VllmVersion
+  # is set to its auto value. Instances: Qwen4 keeps its 20.5 GB N-gram
+  # table in pinned host RAM, so it needs the 32 GB of g6e.2xlarge; the 27B
+  # models fit the L40S with the 16 GB of g6e.xlarge; Qwen3-4B targets the
+  # T4; with no model the cheapest instance suffices. Volumes: enough root
+  # disk for the OS, NVIDIA driver, vLLM environment (~30 GB) plus the model
+  # checkpoint in the HF cache, with headroom. vLLM: the last tested version
+  # per model; Qwen4 needs the 0.35.0 release-candidate wheel because the
+  # released 0.35.0 dropped the adapter its qwen4_moe checkpoint requires.
   ModelDefaults:
     None:
       InstanceType: g4dn.xlarge
       VolumeSizeGb: 50
+      VllmVersion: 0.34.0
     Qwen3-4B:
       InstanceType: g4dn.xlarge
       VolumeSizeGb: 50
+      VllmVersion: 0.34.0
     Qwen3.8-27B-FP8:
       InstanceType: g6e.xlarge
       VolumeSizeGb: 100
+      VllmVersion: 0.34.0
     Qwen3.8-27B-NVFP4:
       InstanceType: g6e.xlarge
       VolumeSizeGb: 100
+      VllmVersion: 0.34.0
     Qwen4-35B-A3B-NVFP4:
       InstanceType: g6e.2xlarge
       VolumeSizeGb: 150
+      # The 0.35.0 release-candidate wheel; passed through
+      # VllmVersionResolved and installed as-is.
+      VllmVersion: https://wheels.vllm.ai/45efe472b59f4a474c84309c32c5d33ed7db78d4/vllm-0.35.0rc1.dev425%2Bg45efe472b-cp38-abi3-manylinux_2_28_x86_64.whl
 
 Parameters:
   Version:
@@ -204,11 +214,20 @@ Parameters:
       keeps a 20.5 GB N-gram table in host RAM, so with Auto instance
       selection it runs on g6e.2xlarge (an explicit override must be
       g6e.2xlarge or larger, >= 32 GB RAM).
+  VllmVersion:
+    Type: String
+    Default: Auto
+    AllowedPattern: "^(Auto|[0-9][0-9.]*|https://\\S+)$"
+    Description: >
+      Version of vLLM to install, or "Auto" (default) to use the last tested
+      version for the selected Model. An explicit value installs
+      vllm~=<value> from PyPI; a URL to a .whl file is installed as-is.
 
 Conditions:
   UseSpotInstance: !Equals [!Ref IsSpotInstance, "Yes"]
   AutoInstanceType: !Equals [!Ref InstanceType, "Auto"]
   AutoVolumeSize: !Equals [!Ref VolumeSizeGb, "Auto"]
+  AutoVllmVersion: !Equals [!Ref VllmVersion, "Auto"]
 
 Resources:
   InferenceInstanceRole:
@@ -305,24 +324,40 @@ Resources:
           # After editing scripts/inference-setup.sh, run:
           #   python3 generate_userdata.py
           # to rewrite the blob and re-check the size limit.
+          # No `set -e` in the trampoline: it aborts on the final line
+          # anyway, whose exit status is the trampoline's (so cloud-init
+          # fails the run if setup fails).
           Fn::Base64:
             Fn::Join:
               - ''
               - - |
                   #!/bin/bash
                   set -euo pipefail
-                  export HOME="${HOME:-/root}"
                   mkdir -p /var/lib/inference-setup
-                - !Sub |
-                  cat > /var/lib/inference-setup/params.env <<'EOF'
-                  MODEL="${Model}"
-                  TS_AUTH_KEY_PARAM="${TailscaleAuthKeyParameterName}"
-                  TS_TAG="${TailscaleTag}"
-                  TS_HOSTNAME="${TailscaleHostname}"
-                  SHUTDOWN_BEHAVIOR="${ShutdownBehavior}"
-                  EOF
+                - !Sub
+                  - |
+                    cat > /var/lib/inference-setup/params.env <<'EOF'
+                    MODEL="${Model}"
+                    VLLM_VERSION="${VllmVersionResolved}"
+                    TS_AUTH_KEY_PARAM="${TailscaleAuthKeyParameterName}"
+                    TS_TAG="${TailscaleTag}"
+                    TS_HOSTNAME="${TailscaleHostname}"
+                    SHUTDOWN_BEHAVIOR="${ShutdownBehavior}"
+                    EOF
+                  # The map form (instead of the plain string) lets
+                  # VllmVersionResolved resolve the per-model "Auto" default
+                  # via ModelDefaults.
+                  - Model: !Ref Model
+                    VllmVersionResolved: !If
+                      - AutoVllmVersion
+                      - !FindInMap [ModelDefaults, !Ref Model, "VllmVersion"]
+                      - !Ref VllmVersion
+                    TailscaleAuthKeyParameterName: !Ref TailscaleAuthKeyParameterName
+                    TailscaleTag: !Ref TailscaleTag
+                    TailscaleHostname: !Ref TailscaleHostname
+                    ShutdownBehavior: !Ref ShutdownBehavior
                 - |
-                  echo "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" | base64 -d | xz -d -c > /var/lib/inference-setup/setup.sh
+                  echo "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" | base64 -d | xz -d -c > /var/lib/inference-setup/setup.sh
                   echo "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" | base64 -d | xz -d -c > /var/lib/inference-setup/inference-dashboard.py
                   bash /var/lib/inference-setup/setup.sh
         SecurityGroupIds:

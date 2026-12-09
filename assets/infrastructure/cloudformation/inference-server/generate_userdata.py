@@ -89,11 +89,24 @@ def _child(node: yaml.Node, key: str) -> yaml.Node:
     raise KeyError(key)
 
 
+def _longest_vllm_version(node: yaml.Node) -> str:
+    """Return the longest per-model VllmVersion default in ModelDefaults."""
+    defaults = _child(_child(node, "Mappings"), "ModelDefaults")
+    versions = [v.value for _model, entry in defaults.value for k, v in entry.value if k.value == "VllmVersion"]
+    assert versions, "no VllmVersion entries in ModelDefaults"
+    return max(versions, key=len)
+
+
 def check_limit(template_text: str) -> int:
-    """Return the final user-data base64 size, failing if it exceeds the EC2 limit."""
+    """Return the final user-data base64 size, failing if it exceeds the EC2 limit.
+    The params.env chunk is an Fn::Sub in map form; its ${VllmVersionResolved}
+    placeholder is expanded to the longest per-model default (the wheel URL)
+    before measuring, so the size is the upper bound of the rendered user-data.
+    """
     node = yaml.compose(template_text)
     if node is None:
         sys.exit("error: template parsed to an empty YAML document")
+    longest_version = _longest_vllm_version(node)
     for key in (
         "Resources",
         "InferenceServerLaunchTemplate",
@@ -104,9 +117,17 @@ def check_limit(template_text: str) -> int:
         "Fn::Join",
     ):
         node = _child(node, key)
-    parts = [p.value for p in node.value[1].value]
-    assert all(isinstance(p, str) for p in parts), "unexpected non-text user-data part"
-    size = len(base64.b64encode("".join(parts).encode()))
+    text = []
+    for p in node.value[1].value:
+        if isinstance(p.value, list):
+            # Fn::Sub in map form: [template, {placeholder: value}]
+            sub_template = p.value[0]
+            assert sub_template.value.count("${VllmVersionResolved}") <= 1
+            text.append(sub_template.value.replace("${VllmVersionResolved}", longest_version))
+        else:
+            assert isinstance(p.value, str), "unexpected non-text user-data part"
+            text.append(p.value)
+    size = len(base64.b64encode("".join(text).encode()))
     if size > USERDATA_LIMIT_B64:
         sys.exit(f"error: user-data is {size} bytes of base64, over the EC2 limit of {USERDATA_LIMIT_B64}")
     return size
