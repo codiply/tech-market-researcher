@@ -19,7 +19,7 @@ from tech_market_researcher.core.constants import (
     DEBUG_CONFIG_LATEST_FOLDER,
     DEBUG_DUMP_RENDERED_CONFIGS_ENV_VAR,
 )
-from tech_market_researcher.core.environment import env_flag_is_true
+from tech_market_researcher.core.environment import env_flag_is_true, get_required_environment_variable
 
 CONFIG_DIR = Path("config") / "bootstrapping"
 # Loader-specific path under the debug config folder.
@@ -77,7 +77,7 @@ class LlmConnectionConfig(BasePydanticModel):
     def api_key(self) -> SecretStr:
         """API key from the env var api_key_env_var_name, or dummy if unset."""
         if self.api_key_env_var_name:
-            return SecretStr(os.environ[self.api_key_env_var_name])
+            return SecretStr(get_required_environment_variable(self.api_key_env_var_name))
         return SecretStr("dummy")
 
     @property
@@ -236,7 +236,7 @@ class PhoenixOpenAISettings(BasePydanticModel):
     def api_key(self) -> SecretStr:
         """API key from the env var api_key_env_var_name, or dummy if unset."""
         if self.api_key_env_var_name:
-            return SecretStr(os.environ[self.api_key_env_var_name])
+            return SecretStr(get_required_environment_variable(self.api_key_env_var_name))
         return SecretStr("dummy")
 
     @property

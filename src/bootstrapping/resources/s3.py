@@ -12,6 +12,7 @@ from tech_market_researcher.core.environment import (
     MINIO_ROOT_PASSWORD_ENV,
     MINIO_ROOT_USER_ENV,
     S3_ENDPOINT_URL_ENV,
+    get_required_environment_variable,
 )
 
 logger = logging.getLogger(__name__)
@@ -26,12 +27,9 @@ class MinioCredentials(BaseModel):
 
 def _minio_credentials() -> MinioCredentials:
     """Read MinIO's root credentials from the environment."""
-    missing = [name for name in (MINIO_ROOT_USER_ENV, MINIO_ROOT_PASSWORD_ENV) if not os.environ.get(name)]
-    if missing:
-        raise BootstrapError(f"Missing {', '.join(missing)} in the environment; cannot authenticate to MinIO.")
     return MinioCredentials(
-        username=os.environ[MINIO_ROOT_USER_ENV],
-        password=SecretStr(os.environ[MINIO_ROOT_PASSWORD_ENV]),
+        username=get_required_environment_variable(MINIO_ROOT_USER_ENV),
+        password=SecretStr(get_required_environment_variable(MINIO_ROOT_PASSWORD_ENV)),
     )
 
 

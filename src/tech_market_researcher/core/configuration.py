@@ -4,7 +4,6 @@ Keep the config examples in documentation/configuration.md in sync with any chan
 """
 
 import logging
-import os
 import re
 from enum import Enum
 from pathlib import Path
@@ -34,7 +33,7 @@ from tech_market_researcher.core.constants import (
     MODEL_PROVIDER_KIND_BEDROCK_AWS_CREDENTIALS,
     MODEL_PROVIDER_KIND_OPENAI_COMPATIBLE,
 )
-from tech_market_researcher.core.environment import env_flag_is_true
+from tech_market_researcher.core.environment import env_flag_is_true, get_required_environment_variable
 from tech_market_researcher.core.errors import ConfigurationError
 
 logger = logging.getLogger(__name__)
@@ -79,7 +78,7 @@ class ModelProviderConfig(BasePydanticModel):
         if self.base_url is not None:
             return self.base_url
         assert self.base_url_env_var_name is not None  # Validated by _check_kind_fields
-        return os.environ[self.base_url_env_var_name]
+        return get_required_environment_variable(self.base_url_env_var_name)
 
     @property
     def resolved_region_name(self) -> str:
@@ -94,7 +93,7 @@ class ModelProviderConfig(BasePydanticModel):
     def api_key(self) -> SecretStr:
         """API key from the env var api_key_env_var_name, or dummy if unset."""
         if self.api_key_env_var_name:
-            return SecretStr(os.environ[self.api_key_env_var_name])
+            return SecretStr(get_required_environment_variable(self.api_key_env_var_name))
         return SecretStr("dummy")
 
 
@@ -219,7 +218,7 @@ class PostgresCheckpointerConfig(BasePydanticModel):
     @property
     def db_password(self) -> SecretStr:
         """Database password from the env var db_password_env_var_name."""
-        return SecretStr(os.environ[self.db_password_env_var_name])
+        return SecretStr(get_required_environment_variable(self.db_password_env_var_name))
 
 
 class CheckpointerConfig(BasePydanticModel):

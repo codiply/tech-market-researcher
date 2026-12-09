@@ -1,7 +1,6 @@
 """Phoenix trace export over OTLP gRPC."""
 
 import logging
-import os
 
 from arize.otel import Transport, register
 from openinference.instrumentation.langchain import LangChainInstrumentor
@@ -10,6 +9,7 @@ from opentelemetry.sdk.trace import ReadableSpan, Span, SpanProcessor
 
 from tech_market_researcher.core.configuration import PhoenixObservabilityConfig
 from tech_market_researcher.core.constants import PACKAGE_VERSION
+from tech_market_researcher.core.environment import get_required_environment_variable
 
 PHOENIX_COLLECTOR_ENDPOINT_ENV = "PHOENIX_COLLECTOR_ENDPOINT"
 
@@ -112,7 +112,7 @@ def setup_phoenix(config: PhoenixObservabilityConfig, environment: str) -> None:
         space_id=PHOENIX_SPACE_ID,
         api_key=PHOENIX_API_KEY,
         project_name=config.project_name,
-        endpoint=os.environ[PHOENIX_COLLECTOR_ENDPOINT_ENV],
+        endpoint=get_required_environment_variable(PHOENIX_COLLECTOR_ENDPOINT_ENV),
         transport=Transport.GRPC,
         verbose=False,
         span_processors=[

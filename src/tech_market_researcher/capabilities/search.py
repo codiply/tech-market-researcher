@@ -6,7 +6,6 @@ results (title, URL, snippet). Fetching full page content is a separate capabili
 (see capabilities/webpage.py)."""
 
 import logging
-import os
 from collections.abc import Callable
 from typing import Annotated, Literal
 
@@ -17,7 +16,7 @@ from langchain_core.tools import BaseTool, StructuredTool
 from tavily import TavilyClient
 
 from tech_market_researcher.core.configuration import SearchProvider, SearchToolConfig
-from tech_market_researcher.core.environment import SEARXNG_URL
+from tech_market_researcher.core.environment import SEARXNG_URL, get_required_environment_variable
 from tech_market_researcher.core.errors import ConfigurationError
 
 SEARCH_TOOL_NAME = "web_search"
@@ -29,7 +28,7 @@ logger = logging.getLogger(__name__)
 
 def _get_tavily_client() -> TavilyClient:
     """Lazily build the Tavily client so import does not require the API key."""
-    return TavilyClient(api_key=os.environ["TAVILY_API_KEY"])
+    return TavilyClient(api_key=get_required_environment_variable("TAVILY_API_KEY"))
 
 
 def _fetch_tavily(query: str, max_results: int, topic: str) -> list[dict]:
