@@ -5381,6 +5381,8 @@ name = "tech-market-researcher"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "aiohttp" },
+    { name = "aiohttp-jinja2" },
     { name = "arize-otel" },
     { name = "arize-phoenix" },
     { name = "beautifulsoup4" },
@@ -5396,12 +5398,15 @@ dependencies = [
     { name = "langgraph-checkpoint-postgres" },
     { name = "markdownify" },
     { name = "mlflow" },
+    { name = "numpy" },
     { name = "openai" },
     { name = "openinference-instrumentation-langchain" },
+    { name = "opentelemetry-sdk" },
     { name = "psycopg-binary" },
     { name = "pydantic" },
     { name = "python-dotenv" },
     { name = "pyyaml" },
+    { name = "requests" },
     { name = "rich" },
     { name = "tavily-python" },
     { name = "textual" },
@@ -5423,6 +5428,8 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "aiohttp", specifier = "~=3.14.5" },
+    { name = "aiohttp-jinja2", specifier = "~=1.6.0" },
     { name = "arize-otel", specifier = "~=0.14.1" },
     { name = "arize-phoenix", specifier = "~=22.0.1" },
     { name = "beautifulsoup4", specifier = "~=4.15.0" },
@@ -5438,12 +5445,15 @@ requires-dist = [
     { name = "langgraph-checkpoint-postgres", specifier = "~=3.2.1" },
     { name = "markdownify", specifier = "~=1.2.4" },
     { name = "mlflow", specifier = "~=3.18.0" },
+    { name = "numpy", specifier = "~=2.5.4" },
     { name = "openai", specifier = "~=3.58.0" },
     { name = "openinference-instrumentation-langchain", specifier = "~=0.1.90" },
+    { name = "opentelemetry-sdk", specifier = "~=1.45.2" },
     { name = "psycopg-binary", specifier = "~=3.3.9" },
     { name = "pydantic", specifier = "~=2.14.4" },
     { name = "python-dotenv", specifier = "~=1.2.4" },
     { name = "pyyaml", specifier = "~=6.0.4" },
+    { name = "requests", specifier = "~=2.34.2" },
     { name = "rich", specifier = "~=15.0.0" },
     { name = "tavily-python", specifier = "~=0.8.5" },
     { name = "textual", specifier = "~=8.2.8" },
