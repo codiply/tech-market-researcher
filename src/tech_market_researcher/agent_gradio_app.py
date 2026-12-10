@@ -179,13 +179,21 @@ def main() -> None:
         """Run one turn of the conversation; the checkpointer supplies the prior messages.
 
         Empties the textbox afterwards and keeps the submit button disabled for the
-        empty state.
+        empty state. A failing turn appends an error entry to the transcript so the
+        failure is visible in the UI.
         """
         agent = await _get_agent()
         agent_runtime = context.to_agent_runtime_context()
         if not message.strip():
             return _to_chat_items(await agent.get_messages(agent_runtime)), "", gr.update(interactive=False)
-        result = await agent.ainvoke([{"role": "user", "content": message}], context=agent_runtime)
+        try:
+            result = await agent.ainvoke([{"role": "user", "content": message}], context=agent_runtime)
+        # Surface any failure in the transcript instead of leaving the turn unexplained.
+        except Exception as error:  # pylint: disable=broad-exception-caught
+            logger.warning("Agent turn failed", exc_info=True)
+            items = _to_chat_items(await agent.get_messages(agent_runtime))
+            items.append({"role": "assistant", "content": f"Error: {error}"})
+            return items, "", gr.update(interactive=False)
         return _to_chat_items(result["messages"]), "", gr.update(interactive=False)
 
     demo = _build_ui(session_id, respond, update_submit_button, apply_context, load_chatbot)
