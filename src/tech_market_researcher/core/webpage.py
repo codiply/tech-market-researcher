@@ -42,6 +42,6 @@ def fetch_as_markdown(url: str, timeout: float = 10.0) -> str:
         except RecursionError:
             logger.warning("Webpage HTML too deeply nested for markdown conversion; falling back to plain text")
             return _extract_plain_text(html)
-    except httpx.HTTPError as e:
+    except (httpx.InvalidURL, httpx.HTTPError) as e:
         logger.warning("Webpage fetch failed: %s", e)
         return f"Error fetching {url}: {e!s}"
