@@ -423,10 +423,10 @@ async def build_index_tools(
     ) -> str:
         effective_max_results = min(max_results, QUERY_INDEX_MAX_RESULTS_MAX)
         logger.info(
-            "Querying collection '%s' (max_results=%d, where=%s)",
+            "Querying collection '%s' (max_results=%d, filter_keys=%s)",
             collection.name,
             effective_max_results,
-            where or None,
+            sorted(where.keys()) if where else None,
         )
         with mlflow.start_span(name=query_span_name, span_type="RETRIEVER") as span:
             span.set_inputs({"query": query, "max_results": effective_max_results, "where": where or None})
@@ -455,7 +455,7 @@ async def build_index_tools(
     ) -> str:
         collection = await get_conversation_collection(runtime)
         if params.document_fetcher is not None:
-            assert document_id is not None, "document_id is required when the document is fetched from a URL"
+            assert document_id is not None, "document_id is required when a document fetcher is configured"
             return await upsert_index_fetched(collection, document_id, **metadata_fields)
         assert document is not None
         return await upsert_index(collection, document, document_id, **metadata_fields)
