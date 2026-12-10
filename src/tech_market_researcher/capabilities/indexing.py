@@ -365,7 +365,9 @@ async def build_index_tools(
         )
         metadata = _build_record_metadata(tool_args_metadata, {}, mapper_metadata)
         logger.info("Upserting 1 document into collection '%s' (id=%s)", collection.name, record_id)
-        await upsert_documents(collection, [ChromaDocument(id=record_id, document=document, metadata=metadata)])
+        await upsert_documents(
+            chroma_client, collection, [ChromaDocument(id=record_id, document=document, metadata=metadata)]
+        )
         return f"Stored document with id {record_id}"
 
     async def upsert_index_fetched(collection: AsyncCollection, document_id: str, **metadata_fields: str) -> str:
@@ -385,7 +387,7 @@ async def build_index_tools(
                 content, token_encoder, params.chunk_size_tokens, params.chunk_overlap_tokens
             )
             # Drop the previous chunks of this document, so a shorter re-fetch does not leave stale chunks behind.
-            await delete_where(collection, {SOURCE_ID_METADATA_KEY: document_id})
+            await delete_where(chroma_client, collection, {SOURCE_ID_METADATA_KEY: document_id})
             documents = [
                 ChromaDocument(
                     id=f"{document_id}#{chunk_index}",
@@ -409,7 +411,7 @@ async def build_index_tools(
             collection.name,
             document_id,
         )
-        await upsert_documents(collection, documents)
+        await upsert_documents(chroma_client, collection, documents)
         return f"Stored document with id {document_id}{chunk_suffix}"
 
     async def query_index(

@@ -141,26 +141,28 @@ async def delete_collections_with_metadata(client: AsyncClientAPI, metadata: Map
     return deleted
 
 
-async def delete_where(collection: AsyncCollection, where: Where) -> None:
+async def delete_where(client: AsyncClientAPI, collection: AsyncCollection, where: Where) -> None:
     """Delete all records matching the given where clause.
 
     Refuses to delete while an embedding migration of the collection is in progress, like
     upsert_documents, so a delete is not applied to a collection that is about to be swapped out.
     """
-    await assert_not_migrating(collection)
+    await assert_not_migrating(client, collection)
     await collection.delete(where=where)
 
 
-async def upsert_documents(collection: AsyncCollection, documents: Sequence[ChromaDocument]) -> None:
+async def upsert_documents(
+    client: AsyncClientAPI, collection: AsyncCollection, documents: Sequence[ChromaDocument]
+) -> None:
     """Insert records into a collection, embedding them with the collection's embedding function.
 
     Records whose ID already exist are replaced; new IDs are inserted. Refuses to write while an
-    embedding migration of the collection is in progress (checked against the live metadata,
-    right before the write). The check is best-effort: without a server-side lock it is not
+    embedding migration of the collection is in progress (checked via the shared migration status
+    check, right before the write). The check is best-effort: without a server-side lock it is not
     atomic with the write, so an in-flight write can still land in the collection moments after
     the check.
     """
-    await assert_not_migrating(collection)
+    await assert_not_migrating(client, collection)
     await upsert_records(collection, documents)
 
 
