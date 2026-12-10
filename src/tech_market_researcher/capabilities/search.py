@@ -22,6 +22,7 @@ from tech_market_researcher.core.errors import ConfigurationError
 SEARCH_TOOL_NAME = "web_search"
 SEARCH_MAX_RESULT_COUNT_DEFAULT = 5
 SEARCH_MAX_RESULT_COUNT_MAX = 25
+SEARXNG_TIMEOUT_SECONDS = 60.0
 
 logger = logging.getLogger(__name__)
 
@@ -48,7 +49,7 @@ def _fetch_searxng(query: str, max_results: int, _topic: str) -> list[dict]:
     response = httpx.get(
         f"{SEARXNG_URL}/search",
         params={"q": query, "format": "json"},
-        timeout=60.0,
+        timeout=SEARXNG_TIMEOUT_SECONDS,
     )
     response.raise_for_status()
     return response.json().get("results", [])[:max_results]
@@ -95,7 +96,7 @@ def get_search_tool(search: SearchToolConfig) -> BaseTool:
 
         Args:
             query: Search query to execute
-            max_results: Maximum number of results to return (max 25, default: 5)
+            max_results: Maximum number of results to return (max {max_results_max}, default: {max_results_default})
 
         Returns:
             Numbered search results with title, URL and snippet
@@ -109,4 +110,10 @@ def get_search_tool(search: SearchToolConfig) -> BaseTool:
             span.set_outputs(_to_retriever_chunks(results))
         return _format_results(query, results)
 
-    return StructuredTool.from_function(func=web_search, name=SEARCH_TOOL_NAME, description=web_search.__doc__)
+    return StructuredTool.from_function(
+        func=web_search,
+        name=SEARCH_TOOL_NAME,
+        description=(web_search.__doc__ or "").format(
+            max_results_max=SEARCH_MAX_RESULT_COUNT_MAX, max_results_default=SEARCH_MAX_RESULT_COUNT_DEFAULT
+        ),
+    )

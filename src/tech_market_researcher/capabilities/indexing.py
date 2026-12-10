@@ -277,7 +277,8 @@ def _build_query_docstring(params: IndexToolsParams, per_conversation: bool = Fa
             "",
             "Args:",
             "    query: Search query to execute",
-            "    max_results: Maximum number of results to return (max 25, default: 5)",
+            f"    max_results: Maximum number of results to return "
+            f"(max {QUERY_INDEX_MAX_RESULTS_MAX}, default: {QUERY_INDEX_MAX_RESULTS_DEFAULT})",
             *filter_lines,
             "",
             "Returns:",
