@@ -1,8 +1,9 @@
 """Builds the list of MLflow scorers from the evaluation config."""
 
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from enum import Enum
+from typing import Any
 
 from mlflow.genai.scorers import (
     Completeness,
@@ -33,7 +34,7 @@ from evaluations.mlflow.scorers.applicability import (
     judge_applicable,
     requires_retriever,
 )
-from evaluations.mlflow.scorers.binding import SCORER_TIMEOUT_SECONDS, wrap
+from evaluations.mlflow.scorers.binding import SCORER_TIMEOUT_SECONDS, wrap_scorer
 from evaluations.mlflow.scorers.conversation import (
     build_conversation_expected_facts_scorers,
     build_conversation_guidelines_scorers,
@@ -80,7 +81,7 @@ def _build_completeness_scorers(config: MlflowEvaluationConfig) -> list[Scorer]:
     if not config.scorers.completeness.enabled:
         return []
     return [
-        wrap(
+        wrap_scorer(
             Completeness(
                 model=judge_model(config, config.scorers.completeness),
                 timeout=SCORER_TIMEOUT_SECONDS,
@@ -95,7 +96,7 @@ def _build_correctness_scorers(config: MlflowEvaluationConfig) -> list[Scorer]:
     if not config.scorers.correctness.enabled:
         return []
     return [
-        wrap(
+        wrap_scorer(
             Correctness(
                 model=judge_model(config, config.scorers.correctness),
                 timeout=SCORER_TIMEOUT_SECONDS,
@@ -115,7 +116,7 @@ def _build_equivalence_scorers(config: MlflowEvaluationConfig) -> list[Scorer]:
     if not config.scorers.equivalence.enabled:
         return []
     return [
-        wrap(
+        wrap_scorer(
             Equivalence(
                 model=judge_model(config, config.scorers.equivalence),
                 inference_params=config.scorers.equivalence.inference_params,
@@ -132,7 +133,7 @@ def _build_expectations_guidelines_scorers(config: MlflowEvaluationConfig) -> li
     if not config.scorers.expectations_guidelines.enabled:
         return []
     return [
-        wrap(
+        wrap_scorer(
             ExpectationsGuidelines(
                 model=judge_model(config, config.scorers.expectations_guidelines),
                 timeout=SCORER_TIMEOUT_SECONDS,
@@ -154,7 +155,7 @@ def _build_fluency_scorers(config: MlflowEvaluationConfig) -> list[Scorer]:
         default_judge_model(config),
     )
     return [
-        wrap(
+        wrap_scorer(
             Fluency(
                 model=judge_model(config, config.scorers.fluency),
                 timeout=SCORER_TIMEOUT_SECONDS,
@@ -172,7 +173,7 @@ def _build_guidelines_scorers(config: MlflowEvaluationConfig) -> list[Scorer]:
     if not guidelines_config.instances:
         raise ValueError("The `guidelines` scorer is enabled but has no instances.")
     return [
-        wrap(
+        wrap_scorer(
             Guidelines(
                 name=instance.name,
                 guidelines=instance.guidelines,
@@ -190,7 +191,7 @@ def _build_relevance_to_query_scorers(config: MlflowEvaluationConfig) -> list[Sc
     if not config.scorers.relevance_to_query.enabled:
         return []
     return [
-        wrap(
+        wrap_scorer(
             RelevanceToQuery(
                 model=judge_model(config, config.scorers.relevance_to_query),
                 timeout=SCORER_TIMEOUT_SECONDS,
@@ -222,7 +223,7 @@ def _build_source_document_groundedness_scorers(config: MlflowEvaluationConfig) 
         }
 
     return [
-        wrap(
+        wrap_scorer(
             custom_judge_scorer(
                 name="source_document_groundedness",
                 description="Scores whether the response contradicts the record's source documents.",
@@ -240,7 +241,7 @@ def _build_retrieval_groundedness_scorers(config: MlflowEvaluationConfig) -> lis
     if not config.scorers.retrieval_groundedness.enabled:
         return []
     return [
-        wrap(
+        wrap_scorer(
             RetrievalGroundedness(
                 model=judge_model(config, config.scorers.retrieval_groundedness),
                 timeout=SCORER_TIMEOUT_SECONDS,
@@ -255,7 +256,7 @@ def _build_retrieval_relevance_scorers(config: MlflowEvaluationConfig) -> list[S
     if not config.scorers.retrieval_relevance.enabled:
         return []
     return [
-        wrap(
+        wrap_scorer(
             RetrievalRelevance(
                 model=judge_model(config, config.scorers.retrieval_relevance),
                 inference_params=config.scorers.retrieval_relevance.inference_params,
@@ -271,7 +272,7 @@ def _build_retrieval_sufficiency_scorers(config: MlflowEvaluationConfig) -> list
     if not config.scorers.retrieval_sufficiency.enabled:
         return []
     return [
-        wrap(
+        wrap_scorer(
             RetrievalSufficiency(
                 model=judge_model(config, config.scorers.retrieval_sufficiency),
                 timeout=SCORER_TIMEOUT_SECONDS,
@@ -286,7 +287,7 @@ def _build_safety_scorers(config: MlflowEvaluationConfig) -> list[Scorer]:
     if not config.scorers.safety.enabled:
         return []
     return [
-        wrap(
+        wrap_scorer(
             Safety(
                 model=judge_model(config, config.scorers.safety),
                 timeout=SCORER_TIMEOUT_SECONDS,
@@ -314,7 +315,7 @@ def _build_summarization_scorers(config: MlflowEvaluationConfig) -> list[Scorer]
         default_judge_model(config),
     )
     return [
-        wrap(
+        wrap_scorer(
             Summarization(
                 model=judge_model(config, config.scorers.summarization),
                 timeout=SCORER_TIMEOUT_SECONDS,
@@ -350,7 +351,7 @@ def _build_tool_call_correctness_scorers(config: MlflowEvaluationConfig) -> list
     if not config.scorers.tool_call_correctness.enabled:
         return []
     return [
-        wrap(
+        wrap_scorer(
             ToolCallCorrectness(
                 model=judge_model(config, config.scorers.tool_call_correctness),
                 should_exact_match=config.scorers.tool_call_correctness.should_exact_match,
@@ -367,7 +368,7 @@ def _build_tool_call_efficiency_scorers(config: MlflowEvaluationConfig) -> list[
     if not config.scorers.tool_call_efficiency.enabled:
         return []
     return [
-        wrap(
+        wrap_scorer(
             ToolCallEfficiency(
                 model=judge_model(config, config.scorers.tool_call_efficiency),
                 timeout=SCORER_TIMEOUT_SECONDS,
@@ -406,36 +407,49 @@ if set(_SCORERS_BUILDERS) != set(ScorerType):
     raise ValueError("_SCORERS_BUILDERS must have exactly one builder per ScorerType.")
 
 
-def build_scorers_list(config: MlflowEvaluationConfig, scorer_filters: Sequence[str] = ()) -> list[Scorer]:
-    """Build the scorers enabled in the config and matching the filters, if any.
+def _build_filtered_scorers_list(
+    config: MlflowEvaluationConfig,
+    scorer_filters: Sequence[str],
+    scorer_types: Sequence[Enum],
+    builders: Mapping[Any, ScorersBuilder],
+    label: str,
+) -> list[Scorer]:
+    """Build the scorers of ``scorer_types`` enabled in the config and matching the filters.
 
-    The filters are fnmatch glob patterns against the scorer names (the ``scorers`` config
-    keys), so a filtered run never constructs the skipped scorers' judge clients.
+    The filters are fnmatch glob patterns against the scorer names (the config keys), so a
+    filtered run never constructs the skipped scorers' judge clients. ``label`` names the
+    scorer family in the filter messages (e.g. "scorer" or "session scorer").
     """
     selected = [
         scorer_type
-        for scorer_type in ScorerType
+        for scorer_type in scorer_types
         if not scorer_filters or matches_any_pattern(scorer_type.value, scorer_filters)
     ]
     if scorer_filters and not selected:
         raise ValueError(
-            f"No scorer matches the scorer filter(s): {', '.join(scorer_filters)}. "
-            f"Available names: {format_record_list([scorer_type.value for scorer_type in ScorerType])}."
+            f"No {label} matches the scorer filter(s): {', '.join(scorer_filters)}. "
+            f"Available names: {format_record_list([scorer_type.value for scorer_type in scorer_types])}."
         )
-    if len(selected) < len(ScorerType):
+    if len(selected) < len(scorer_types):
         logger.info(
-            "Scorer filter(s) %s selected scorers: %s.",
+            "%s filter(s) %s selected scorers: %s.",
+            label.capitalize(),
             list(scorer_filters),
             ", ".join(scorer_type.value for scorer_type in selected),
         )
     scorers: list[Scorer] = []
     for scorer_type in selected:
-        scorers.extend(_SCORERS_BUILDERS[scorer_type](config))
+        scorers.extend(builders[scorer_type](config))
     if not scorers:
         if scorer_filters:
             raise ValueError(
-                f"The scorer(s) {', '.join(scorer_type.value for scorer_type in selected)} "
+                f"The {label}(s) {', '.join(scorer_type.value for scorer_type in selected)} "
                 "selected by the filters are disabled in the evaluation config."
             )
-        raise ValueError("No scorers are enabled in the evaluation config.")
+        raise ValueError(f"No {label}s are enabled in the evaluation config.")
     return scorers
+
+
+def build_scorers_list(config: MlflowEvaluationConfig, scorer_filters: Sequence[str] = ()) -> list[Scorer]:
+    """Build the scorers enabled in the config and matching the filters, if any."""
+    return _build_filtered_scorers_list(config, scorer_filters, tuple(ScorerType), _SCORERS_BUILDERS, "scorer")

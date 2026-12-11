@@ -3,6 +3,8 @@
 from pathlib import Path
 from typing import Any
 
+from pydantic import Field
+
 from evaluations.common.constants import DEFAULT_EVALS_CONFIG_NAME
 from tech_market_researcher.core.common import BasePydanticModel
 from tech_market_researcher.core.config_loader import ConfigLoader, ConfigLoaderParams
@@ -103,13 +105,39 @@ class HarnessConfig(BasePydanticModel):
     llm_timeout_seconds: int | None = None
 
 
+class SimulatorConfig(BasePydanticModel):
+    """Settings for the simulated-conversation run (MLflow's ConversationSimulator)."""
+
+    # The AI Gateway endpoint serving the simulated user model.
+    user_model_name: str
+    # Hard cap on the conversation turns; a record's own max_turns may lower it.
+    max_turns: int = Field(gt=0)
+
+
+class SessionScorersConfig(BasePydanticModel):
+    """Session-level scorers that judge a simulated conversation as a whole."""
+
+    conversational_safety: BaseScorerConfig = BaseScorerConfig()
+    conversation_completeness: BaseScorerConfig = BaseScorerConfig()
+    knowledge_retention: BaseScorerConfig = BaseScorerConfig()
+    session_expected_facts: BaseScorerConfig = BaseScorerConfig()
+    session_guidelines: BaseScorerConfig = BaseScorerConfig()
+    user_frustration: BaseScorerConfig = BaseScorerConfig()
+
+
 class MlflowEvaluationConfig(BasePydanticModel):
     """Evaluation settings. The judge runs against an endpoint of the MLflow AI Gateway."""
 
     experiment_name: str
-    dataset_name: str
+    # The MLflow datasets the run covers. MLflow forbids mixing scripted and goal-based
+    # records in one dataset, so one logical benchmark spans a dataset per family.
+    dataset_names: list[str] = Field(min_length=1)
     judge_model_name: str
+    # Required when the dataset contains goal-based records: runs them through the
+    # conversation simulator instead of as scripted turns. Ignored otherwise.
+    simulator: SimulatorConfig | None = None
     scorers: ScorersConfig
+    session_scorers: SessionScorersConfig = SessionScorersConfig()
     harness: HarnessConfig = HarnessConfig()
 
 

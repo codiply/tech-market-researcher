@@ -1,4 +1,6 @@
 judge_model_name: ec2.Qwen3-4B
+simulator:
+  user_model_name: ec2.Qwen3-4B
 harness:
   max_workers: 2
   max_scorer_workers: 2

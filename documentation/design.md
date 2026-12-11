@@ -121,6 +121,7 @@ flowchart LR
 
     mlflow_evals -->|runs the agent| main
     mlflow_evals -->|judge requests| gateway
+    mlflow_evals -->|simulated user model| gateway
     mlflow_evals -->|reads datasets| datasets
     mlflow_evals -->|evaluation runs| eval_runs
     phoenix_evals -->|runs the agent| main
@@ -134,6 +135,7 @@ The evaluation code runs the agent over an evaluation dataset and scores each re
 
 - Two platforms are supported: **MLflow** (datasets and results live in MLflow) and **Phoenix** (datasets and results are stored as a Phoenix experiment in Phoenix).
 - A record's `input.messages` is a conversation: the trailing consecutive user turns are sent to the agent in order (one checkpointer session per record), and any earlier user/assistant turns are seeded as history. The platforms store the resulting transcript as the record output (Phoenix additionally stores the tool calls the agent made), so response-level evaluators see the final reply, conversation-level evaluators/scorers (e.g. `completeness`/`user_friction`/`conversation_expected_facts` on Phoenix, `conversation_guidelines`/`conversation_expected_facts` on MLflow) judge the full exchange, and the `tool_calls` evaluator on Phoenix checks the calls against the record's `expected_tool_calls` expectation. In the transcript, the seeded turns are annotated (a note line plus a `[history]` prefix on each seeded message) so the judges treat them as planted context rather than the agent's own replies.
+- Records come in two families: **scripted** records, whose `input.messages` hold the conversation, and **goal-based** records, whose `input.goal` (plus an optional `persona` and `simulation_guidelines`) an LLM-simulated user pursues against the agent. Goal-based records run in the MLflow harness only, through MLflow's `ConversationSimulator`: each simulated session is one agent session (one checkpointer session), running until the goal is achieved or the record's turn cap (`max_turns`, bounded by the configured cap) is reached. Session-level scorers judge each simulated conversation as a whole — the MLflow built-ins `conversational_safety`, `conversation_completeness`, `knowledge_retention`, and `user_frustration`, plus the custom `session_expected_facts` and `session_guidelines`, which mirror the record-level conversation scorers for scripted records. The Phoenix harness skips goal-based examples.
 - When the agent is run from the evaluations, its web page index points at the dedicated `chroma_evals` Chroma instance instead of the main one, so evaluation runs do not pollute the agent's own index (see Evals vector store isolation).
 
 ### Supporting services
@@ -236,8 +238,9 @@ Evaluation flow, step by step:
 
 - **Datasets** — stored in the git repo as the source of truth.
 - **Jinja logic** — dataset records can use Jinja templating to render prompts before they are sent to the agent.
-- **Loader** — a loader script applies filtering to the dataset and loads the records into MLflow (as a dataset) and Phoenix. It can load multiple datasets and merge them into a single MLflow or Phoenix dataset.
-- **Evals script** — runs the agent over the evaluation dataset, loading it from MLflow or Phoenix depending on the selected platform. A run can be restricted to a subset of the dataset's records, selected by their unique ids, so individual records can be debugged without running the whole dataset.
+- **Loader** — a loader script applies filtering to the dataset and loads the records into MLflow (as a dataset) and Phoenix. It can load multiple datasets and merge them into a single MLflow or Phoenix dataset. Each record gets a unique id of `{folder}/{file}/{index}` — the folder under `assets/datasets/`, the file name, and the record's position in the file — which is tied to the source on disk, so it stays stable across platforms and the MLflow dataset split.
+- **Evals script** — runs the agent over the evaluation dataset, loading it from MLflow or Phoenix depending on the selected platform. The MLflow harness splits the records into scripted and goal-based parts and runs each with its own scorers (record-level scorers for scripted records, session-level scorers for simulated conversations). A goal-based record's `max_turns` cap is stored as a tag on the record rather than an expectation: the harness reads it as run metadata to bound the simulated conversation, whereas expectations are the judged criteria. The Phoenix harness skips goal-based examples. A run can be restricted to a subset of the dataset's records, selected by their unique ids, so individual records can be debugged without running the whole dataset.
+- **MLflow dataset split** — MLflow enforces a single granularity per dataset: scripted records are stored as trace-granularity records and goal-based records as session-granularity records, and the two cannot be merged into a single dataset. The loader therefore provisions one MLflow dataset per record family, filtered from the same folders (the goal records go into `benchmark-goals` alongside the scripted `benchmark`, and the sample datasets get the same split). Phoenix has no such restriction and keeps one mixed dataset per dataset name. The MLflow evaluation config lists both datasets, so a single eval run covers the whole benchmark.
 
 An evaluation run tests three connected things: the quality of the code, the quality of the eval dataset (the benchmark), and the quality of the evals harness and evaluators. The evaluators check specific behaviors rather than just the final outcome: an evaluator can assert that a specific path was taken (such as a specific tool being called), so a record that took that path and passed tells us that path did not error. Error handling is covered as well — the `task_success` evaluator scores 0.0 for every evaluation that errored. It is the combination of these metrics, not the error rate alone, that guarantees the quality of a run.
 
@@ -247,7 +250,7 @@ Developers iterating on the agent need quick feedback loops, but running the ful
 
 We therefore provision a small sample dataset alongside the full one, built from the same source records. The approach:
 
-- The loader considers a fixed, extensible list of **record shape dimensions** a record can have — currently whether it carries an expected response, expected facts, expected tool calls, guidelines, source documents, multiple user turns, or seeded assistant history.
+- The loader considers a fixed, extensible list of **record shape dimensions** a record can have — currently whether it carries an expected response, expected facts, expected tool calls, a goal, guidelines, source documents, multiple user turns, or seeded assistant history.
 - A dimension exists only for a record field that some evaluator or scorer consumes, so the sample guarantees every evaluator or scorer has at least one record to work with. A record field no evaluator or scorer reads (e.g. tags, input context) gets no dimension.
 - For every record shape dimension, it selects a *desired* number of records exercising it, reusing records already selected for another dimension.
 - It keeps the distinct union of all selections, so one record can count toward several dimensions.

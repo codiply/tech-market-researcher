@@ -63,6 +63,9 @@ def to_mlflow_record(record: DatasetRecord) -> MlflowDatasetRecord:
     # every local record has distinct inputs.
     tags = dict(record.tags or {})
     tags["unique_id"] = record.unique_id
+    # A goal-based record's max_turns cap is stored as a tag, not an expectation: the
+    # evals read it as run metadata to bound the simulated conversation, whereas
+    # expectations are the judged criteria.
     if record.max_turns is not None:
         tags["max_turns"] = str(record.max_turns)
     return MlflowDatasetRecord(

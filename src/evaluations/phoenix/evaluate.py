@@ -78,6 +78,29 @@ def _apply_record_filters(dataset: Dataset, record_filters: Sequence[str]) -> Da
     return filtered
 
 
+def _is_goal_example(example: Mapping[str, Any]) -> bool:
+    """Whether the example is goal-based rather than scripted."""
+    return "goal" in (example.get("input") or {})
+
+
+def _drop_goal_examples(dataset: Dataset) -> Dataset:
+    """Return a copy of the dataset without the goal-based examples.
+
+    The conversation simulator is implemented in the MLflow harness only, so goal records
+    run there only; Phoenix skips them here.
+    """
+    kept = [example for example in dataset.examples if not _is_goal_example(example)]
+    skipped = len(dataset.examples) - len(kept)
+    if skipped:
+        logger.info(
+            "Skipped %d goal-based example(s); simulated conversations run in the MLflow harness only.",
+            skipped,
+        )
+    data = dataset.to_dict()
+    data["examples"] = kept
+    return Dataset.from_dict(data)
+
+
 class PhoenixEvaluateParams(BasePydanticModel):
     """Parameters of one Phoenix evaluation run."""
 
@@ -171,6 +194,7 @@ def phoenix_evaluate(params: PhoenixEvaluateParams) -> None:
         client = AsyncClient(base_url=phoenix_server_uri())
         dataset = await client.datasets.get_dataset(dataset=config.dataset_name)
         dataset = _apply_record_filters(dataset, params.record_filters)
+        dataset = _drop_goal_examples(dataset)
         async with agent:
             ran_experiment = await client.experiments.run_experiment(
                 dataset=dataset,

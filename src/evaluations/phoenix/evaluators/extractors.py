@@ -11,6 +11,7 @@ from evaluations.common.conversation import (
     seed_message_count,
 )
 from evaluations.common.fields import get_field, get_field_list
+from evaluations.common.prompts import bullets
 
 # The dataset example fields the evaluators read from, kept in sync with to_phoenix_example in
 # bootstrapping/datasets/phoenix.py (which uploads the full record as the example; fields no evaluator reads
@@ -66,7 +67,7 @@ def source_documents(metadata: Mapping[str, Any] | None = None) -> str:
 
 def guidelines(metadata: Mapping[str, Any] | None = None) -> str:
     """Return the example's guidelines as a bullet list."""
-    return "\n".join(f"- {guideline}" for guideline in get_field_list(metadata, "guidelines"))
+    return bullets(get_field_list(metadata, "guidelines"))
 
 
 def conversation_before_last_user(input: Mapping[str, Any] | None = None) -> str:  # pylint: disable=redefined-builtin
@@ -88,7 +89,7 @@ def expected_response(expected: Mapping[str, Any] | None = None) -> str:
 
 def expected_facts(expected: Mapping[str, Any] | None = None) -> str:
     """Return the example's expected facts as a bullet list."""
-    return "\n".join(f"- {fact}" for fact in get_field_list(expected, "expected_facts"))
+    return bullets(get_field_list(expected, "expected_facts"))
 
 
 def expected_tool_calls(expected: Mapping[str, Any] | None = None) -> list[dict[str, Any]]:

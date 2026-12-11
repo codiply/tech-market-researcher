@@ -1,3 +1,11 @@
+# Goal-based benchmark records for simulated conversations.
+#
+# The MLflow evaluation runs each record through a conversation simulator: an
+# LLM-simulated user, driven by the goal and persona and steered by the
+# simulation guidelines, pursues the goal against the agent for up to the
+# record's max turns (or until the goal is achieved). Session-level scorers
+# judge the full conversation against the record's guidelines and expected
+# facts.
 - input:
     goal: >-
       Find out how permanent and contract salaries compare for a mid-level

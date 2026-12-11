@@ -1,6 +1,6 @@
 """The conversation-level scorers, which judge the full multi-turn transcript.
 
-Most scorers delegate the applicability check to an applicability closure via ``wrap``;
+Most scorers delegate the applicability check to an applicability closure via ``wrap_scorer``;
 these instead gate inline in the scorer body, because the ``is_conversation_record`` gate
 and the transcript rendering both read the record's messages.
 """
@@ -14,6 +14,7 @@ from evaluations.common.conversation import (
     seed_message_count,
 )
 from evaluations.common.fields import get_field, get_field_list
+from evaluations.common.prompts import bullets
 from evaluations.mlflow.configuration import MlflowEvaluationConfig
 from evaluations.mlflow.scorers.applicability import has_expectation
 from evaluations.mlflow.scorers.binding import NOT_APPLICABLE, SCORER_TIMEOUT_SECONDS
@@ -54,7 +55,7 @@ def build_conversation_expected_facts_scorers(config: MlflowEvaluationConfig) ->
         if not is_conversation_record(record_messages):
             return NOT_APPLICABLE
         messages = outputs.get("messages", []) if isinstance(outputs, dict) else []
-        facts = "\n".join(f"- {fact}" for fact in get_field_list(expectations, "expected_facts"))
+        facts = bullets(get_field_list(expectations, "expected_facts"))
         feedback = meets_guidelines(
             guidelines=[question],
             context={
@@ -103,7 +104,7 @@ def build_conversation_guidelines_scorers(config: MlflowEvaluationConfig) -> lis
         if not is_conversation_record(record_messages):
             return NOT_APPLICABLE
         messages = outputs.get("messages", []) if isinstance(outputs, dict) else []
-        guidelines = "\n".join(f"- {guideline}" for guideline in get_field_list(expectations, "guidelines"))
+        guidelines = bullets(get_field_list(expectations, "guidelines"))
         feedback = meets_guidelines(
             guidelines=[question],
             context={

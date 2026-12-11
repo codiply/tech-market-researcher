@@ -10,6 +10,10 @@ from evaluations.common.fields import get_field
 
 ApplicabilityFunction = Callable[..., bool]  # (inputs=..., outputs=..., expectations=..., trace=...) -> bool
 
+# A session applicability function checks a whole simulated conversation: MLflow hands
+# session scorers the session's turn traces instead of a record's inputs, outputs and trace.
+SessionApplicabilityFunction = Callable[..., bool]  # (session=...) -> bool
+
 
 def always_applicable(**_kwargs: Any) -> bool:
     """Applicable to every record."""

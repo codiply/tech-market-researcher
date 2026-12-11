@@ -1,6 +1,29 @@
 experiment_name: tech-market-researcher
-dataset_name: benchmark
+dataset_names:
+  - benchmark
+  - benchmark-goals
 judge_model_name: omlx.Qwen3.8-27B-oQ4e-mtp
+# The simulated user model and the hard cap on conversation turns for the goal-based
+# records; a record's own max_turns may lower the cap per record.
+simulator:
+  user_model_name: omlx.Qwen3.8-27B-oQ4e-mtp
+  max_turns: 10
+# Session-level scorers judge each simulated conversation as a whole. Keep these in
+# alphabetical order.
+session_scorers:
+  conversational_safety:
+    enabled: true
+  conversation_completeness:
+    enabled: true
+  knowledge_retention:
+    enabled: true
+  session_expected_facts:
+    enabled: true
+  session_guidelines:
+    enabled: true
+  user_frustration:
+    enabled: true
+# Record-level scorers; they apply to the scripted records only.
 # Keep these in alphabetical order.
 scorers:
   completeness:
