@@ -48,7 +48,7 @@ def to_phoenix_example(record: DatasetRecord) -> PhoenixExample:
         output["expected_tool_calls"] = [call.model_dump(exclude_none=True) for call in record.expected_tool_calls]
     return PhoenixExample(
         example_id=record.unique_id,
-        input=record.input.model_dump(),
+        input=record.input.dump(),
         output=output,
         metadata=metadata,
     )

@@ -55,16 +55,44 @@ mlflow:
   datasets:
     - experiment_name: tech-market-researcher
       dataset_name: benchmark
+      filters:
+        has_goal: false
+      local_directories:
+        - benchmark
+    - experiment_name: tech-market-researcher
+      dataset_name: benchmark-goals
+      filters:
+        has_goal: true
       local_directories:
         - benchmark
     - experiment_name: tech-market-researcher
       dataset_name: benchmark-dev-sample
+      filters:
+        has_goal: false
+      developer_sample: true
+      developer_sample_desired_count_per_dimension: 1
+      local_directories:
+        - benchmark
+    - experiment_name: tech-market-researcher
+      dataset_name: benchmark-goals-dev-sample
+      filters:
+        has_goal: true
       developer_sample: true
       developer_sample_desired_count_per_dimension: 1
       local_directories:
         - benchmark
     - experiment_name: tech-market-researcher
       dataset_name: benchmark-sample-50pct
+      filters:
+        has_goal: false
+      developer_sample: true
+      developer_sample_desired_ratio_per_dimension: 0.5
+      local_directories:
+        - benchmark
+    - experiment_name: tech-market-researcher
+      dataset_name: benchmark-goals-sample-50pct
+      filters:
+        has_goal: true
       developer_sample: true
       developer_sample_desired_ratio_per_dimension: 0.5
       local_directories:

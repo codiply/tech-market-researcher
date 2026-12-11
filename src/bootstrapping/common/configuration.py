@@ -137,6 +137,7 @@ class DatasetFiltersConfig(BasePydanticModel):
     has_expected_response: bool | None = None
     has_expected_facts: bool | None = None
     has_expected_tool_calls: bool | None = None
+    has_goal: bool | None = None
     has_guidelines: bool | None = None
     has_multiple_user_turns: bool | None = None
     has_seeded_history: bool | None = None
@@ -199,6 +200,17 @@ class MlflowDatasetConfig(DatasetSourceConfig):
     """One evaluation dataset provisioned under an MLflow experiment."""
 
     experiment_name: str
+
+    @model_validator(mode="after")
+    def _check_goal_filter(self) -> "MlflowDatasetConfig":
+        """The has_goal filter must pick one record family; MLflow cannot mix them in one dataset."""
+        if self.filters.has_goal is None:
+            raise ValueError(
+                f"MLflow dataset '{self.dataset_name}': the 'has_goal' filter must be set to true "
+                "or false. MLflow datasets must hold records of a single family (scripted or "
+                "goal-based), and an unset filter would mix both into one dataset."
+            )
+        return self
 
 
 class PhoenixDatasetConfig(DatasetSourceConfig):

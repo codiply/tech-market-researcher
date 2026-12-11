@@ -63,8 +63,10 @@ def to_mlflow_record(record: DatasetRecord) -> MlflowDatasetRecord:
     # every local record has distinct inputs.
     tags = dict(record.tags or {})
     tags["unique_id"] = record.unique_id
+    if record.max_turns is not None:
+        tags["max_turns"] = str(record.max_turns)
     return MlflowDatasetRecord(
-        inputs=record.input.model_dump(),
+        inputs=record.input.dump(),
         expectations=expectations,
         tags=tags,
     )

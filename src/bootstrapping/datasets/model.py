@@ -1,13 +1,44 @@
-"""Pydantic models for dataset records stored in assets/datasets/."""
+"""Pydantic models for dataset records stored in assets/datasets/.
+
+Two record families exist: scripted records (``MessageInput``) carry the conversation
+turns the agent runs, and goal-based records (``GoalInput``) carry a goal an
+LLM-simulated user pursues against the agent in a simulated conversation.
+"""
+
+from typing import Any
+
+from pydantic import Field, model_validator
 
 from tech_market_researcher.core.common import BasePydanticModel
 
 
-class Input(BasePydanticModel):
-    """What the agent receives for a record."""
+class MessageInput(BasePydanticModel):
+    """What the agent receives for a scripted record."""
 
     messages: list[dict[str, str]]
     context: dict[str, str] = {}
+
+    def dump(self) -> dict[str, Any]:
+        """Serialize the input for the evaluation platforms; every field travels."""
+        return self.model_dump()
+
+
+class GoalInput(BasePydanticModel):
+    """What the simulated user receives for a goal-based record.
+
+    The simulator drives the user model with the goal and persona, steering it
+    with the simulation guidelines, for up to the record's max turns.
+    """
+
+    goal: str
+    persona: str | None = None
+    simulation_guidelines: str | list[str] | None = None
+    context: dict[str, str] = {}
+
+    def dump(self) -> dict[str, Any]:
+        """Serialize the input for the evaluation platforms, omitting unset optionals so
+        the simulated user never sees null persona or guidelines."""
+        return self.model_dump(exclude_none=True)
 
 
 class ExpectedToolCall(BasePydanticModel):
@@ -21,7 +52,7 @@ class DatasetRecord(BasePydanticModel):
     """One record in a dataset YAML file."""
 
     unique_id: str
-    input: Input
+    input: MessageInput | GoalInput
     disabled: bool = False
     expected_response: object | None = None
     expected_facts: list[str] | None = None
@@ -29,3 +60,13 @@ class DatasetRecord(BasePydanticModel):
     guidelines: list[str] = []
     tags: dict[str, str] = {}
     source_documents: list[str] = []
+    # Goal-based records only: the record's own cap on conversation turns. The
+    # simulator stops early when the goal is achieved, so the cap is a budget
+    # guard, not a target.
+    max_turns: int | None = Field(default=None, gt=0)
+
+    @model_validator(mode="after")
+    def _validate_max_turns(self) -> "DatasetRecord":
+        if self.max_turns is not None and not isinstance(self.input, GoalInput):
+            raise ValueError("max_turns is only allowed on goal-based records.")
+        return self
