@@ -1,4 +1,4 @@
-judge_model_name: omlx.Qwen3.8-27B-oQ4e-mtp
+judge_model_name: omlx.Qwen4-35B-A3B-oQ4h-mtp
 harness:
   max_workers: 1
   max_scorer_workers: 2

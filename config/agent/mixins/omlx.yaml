@@ -1,4 +1,4 @@
 supervisor:
   model:
     provider: omlx
-    name: Qwen3.8-27B-oQ4e-mtp
+    name: Qwen4-35B-A3B-oQ4h-mtp

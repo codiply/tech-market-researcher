@@ -8,7 +8,8 @@ Models on the local [OMLX](https://omlx.ai/) server are identified by the reposi
 
 | Gateway endpoint | Model id | Notes |
 | --- | --- | --- |
-| `omlx.Qwen3.8-27B-oQ4e-mtp` | `Qwen3.8-27B-oQ4e-mtp` | Default agent model ([Jundot/Qwen3.8-27B-oQ4e-mtp](https://huggingface.co/Jundot/Qwen3.8-27B-oQ4e-mtp), [Qwen 3.8](https://huggingface.co/Qwen)) |
+| `omlx.Qwen3.8-27B-oQ4e-mtp` | `Qwen3.8-27B-oQ4e-mtp` | ([Jundot/Qwen3.8-27B-oQ4e-mtp](https://huggingface.co/Jundot/Qwen3.8-27B-oQ4e-mtp), [Qwen 3.8](https://huggingface.co/Qwen)) |
+| `omlx.Qwen4-35B-A3B-oQ4h-mtp` | `Qwen4-35B-A3B-oQ4h-mtp` | Default agent model ([mlx-community/Qwen4-35B-A3B-oQ4h-mtp](https://huggingface.co/mlx-community/Qwen4-35B-A3B-oQ4h-mtp), [Qwen 4](https://huggingface.co/Qwen)) |
 | `omlx.Qwen3.6-35B-A3B-oQ4e-mtp` | `Qwen3.6-35B-A3B-oQ4e-mtp` | [Jundot/Qwen3.6-35B-A3B-oQ4e-mtp](https://huggingface.co/Jundot/Qwen3.6-35B-A3B-oQ4e-mtp), [Qwen 3.6](https://huggingface.co/Qwen) |
 | `omlx.Inkling-2-Mini-oQ4e-mtp` | `Inkling-2-Mini-oQ4e-mtp` | [mlx-community/Inkling-2-Mini-oQ4e-mtp](https://huggingface.co/mlx-community/Inkling-2-Mini-oQ4e-mtp), quantization of [Thinking Machines Inkling 2 Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini) |
 | `bedrock.eu.amazon.nova-micro-v1` | `eu.amazon.nova-micro-v1:0` | [Nova Micro model card](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-nova-micro.html) on [Bedrock](https://aws.amazon.com/bedrock/) |
@@ -37,5 +38,6 @@ The following models are served by [vLLM](https://docs.vllm.ai/) on the [EC2 inf
 | `Qwen/Qwen3-4B` | Small model, for g4dn (T4) instances |
 | `Qwen/Qwen3.8-27B-FP8` | Official [Qwen FP8](https://huggingface.co/Qwen) checkpoint |
 | `nvidia/Qwen3.8-27B-NVFP4-QAD` | NVIDIA [NVFP4](https://huggingface.co/nvidia/Qwen3.8-27B-NVFP4-QAD) (Model Optimizer) checkpoint, served with `--quantization modelopt` |
+| `RadixArk/Qwen4-35B-A3B-NVFP4` | [RadixArk](https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4) NVFP4 (Model Optimizer) checkpoint, served with `--quantization modelopt`; reached directly only (no gateway endpoint) |
 
 The model id is the Hugging Face checkpoint name passed to `vllm serve` (the serve scripts do not set a custom `--served-model-name`). The gateway connection needs no API key, so the evals and the direct provider share the same `EC2_INFERENCE_BASE_URL` env var.

@@ -37,7 +37,7 @@ flowchart LR
         gateway["AI Gateway<br/>/gateway/mlflow/v1"]
         agent_db["agent_db<br/>Postgres 17"]
     end
-    macbook["MacBook (M5 Pro)<br/>OMLX server<br/>e.g. Qwen3.8-27B-oQ4e-mtp"]
+    macbook["MacBook (M5 Pro)<br/>OMLX server<br/>e.g. Qwen4-35B-A3B-oQ4h-mtp"]
     aws["AWS Bedrock<br/>e.g. eu.amazon.nova-2-lite-v1"]
     ec2["EC2 inference server (vLLM)"]
 
@@ -78,7 +78,7 @@ flowchart LR
     tavily["Tavily<br/>search API"]
     engines["Search engines"]
     web["Web pages"]
-    macbook["MacBook (M5 Pro)<br/>OMLX server<br/>e.g. Qwen3.8-27B-oQ4e-mtp"]
+    macbook["MacBook (M5 Pro)<br/>OMLX server<br/>e.g. Qwen4-35B-A3B-oQ4h-mtp"]
     aws["AWS Bedrock<br/>e.g. eu.amazon.nova-2-lite-v1"]
 
     main -->|search tool| searxng
@@ -487,7 +487,7 @@ The agent loads [Agent Skills](https://agentskills.io/specification) from bundle
 flowchart TB
     subgraph home["Home network"]
         subgraph mac["Newer MacBook (M5 Pro)"]
-            omix["OMLX server<br/>e.g. Qwen3.8-27B-oQ4e-mtp"]
+            omix["OMLX server<br/>e.g. Qwen4-35B-A3B-oQ4h-mtp"]
         end
         subgraph laptop["Older MacBook (host)"]
             vscode["VS Code"]

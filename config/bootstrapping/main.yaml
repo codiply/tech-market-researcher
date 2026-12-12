@@ -17,6 +17,9 @@ mlflow:
     - name: omlx.Qwen3.8-27B-oQ4e-mtp
       model_name: Qwen3.8-27B-oQ4e-mtp
       api_key_name: omlx-server
+    - name: omlx.Qwen4-35B-A3B-oQ4h-mtp
+      model_name: Qwen4-35B-A3B-oQ4h-mtp
+      api_key_name: omlx-server
     - name: omlx.Qwen3.6-35B-A3B-oQ4e-mtp
       model_name: Qwen3.6-35B-A3B-oQ4e-mtp
       api_key_name: omlx-server
@@ -121,8 +124,8 @@ phoenix:
         api_type: chat_completions
         api_base_url_env_var_name: MLFLOW_AI_GATEWAY_CONTAINER_BASE_URL
   models:
-    - model_name: omlx.Qwen3.8-27B-oQ4e-mtp
-      name_pattern: Qwen3.8-27B-oQ4e-mtp
+    - model_name: omlx.Qwen4-35B-A3B-oQ4h-mtp
+      name_pattern: Qwen4-35B-A3B-oQ4h-mtp
       provider: mlflow_ai_gateway
     - model_name: bedrock.eu.amazon.nova-2-lite-v1
       name_pattern: eu\.amazon\.nova-2-lite

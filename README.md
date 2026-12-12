@@ -2,7 +2,12 @@
 
 > **Demo project**: a personal agent built on the [deepagents](https://github.com/langchain-ai/deepagents) library, together with a docker compose stack of supporting services and tools, and evaluations (MLflow and Phoenix) run against it — showcasing advanced features of deepagents, MLflow, and Phoenix.
 >
-> **Built with the [Pi](https://pi.dev/) agent harness** and the Qwen3.8-27B model (Qwen 3.8, 27B parameters), used in two configurations: [Jundot/Qwen3.8-27B-oQ4e-mtp](https://huggingface.co/Jundot/Qwen3.8-27B-oQ4e-mtp) running locally on an M5 Pro MacBook via [OMLX](https://omlx.ai/), and [Qwen/Qwen3.8-27B-FP8](https://huggingface.co/Qwen/Qwen3.8-27B-FP8) served with [vLLM](https://docs.vllm.ai/) on an EC2 instance. Development was heavily human-steered, with direction given commit by commit.
+> **Built with the [Pi](https://pi.dev/) agent harness** and Qwen models:
+>
+> - [OMLX](https://omlx.ai/) (local): [Jundot/Qwen3.8-27B-oQ4e-mtp](https://huggingface.co/Jundot/Qwen3.8-27B-oQ4e-mtp), [mlx-community/Qwen4-35B-A3B-oQ4h-mtp](https://huggingface.co/mlx-community/Qwen4-35B-A3B-oQ4h-mtp)
+> - EC2 (vLLM, [CloudFormation stack](assets/infrastructure/cloudformation/inference-server/README.md)): [Qwen/Qwen3.8-27B-FP8](https://huggingface.co/Qwen/Qwen3.8-27B-FP8), [RadixArk/Qwen4-35B-A3B-NVFP4](https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4)
+>
+> Development was heavily human-steered, with direction given commit by commit.
 
 ## Design
 

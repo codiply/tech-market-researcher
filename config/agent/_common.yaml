@@ -23,7 +23,7 @@ supervisor:
     Use your tools to ground your insights in current, concrete sources rather than general knowledge.
   model:
     provider: mlflow_gateway
-    name: omlx.Qwen3.8-27B-oQ4e-mtp
+    name: omlx.Qwen4-35B-A3B-oQ4h-mtp
   backend:
     kind: sandbox
     sandbox:
