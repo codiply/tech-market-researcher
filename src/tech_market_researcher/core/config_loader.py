@@ -451,7 +451,9 @@ class ConfigLoader(Generic[ConfigT]):
         """
         self._debug_copy_file_if_needed(debug_dir, f"{RAW_FOLDER}/{path.name}", path)
         config = self._read_yaml(path)
-        mixins = [self._read_mixin(mixin_name, debug_dir) for mixin_name in config.pop(self._params.mixins_field, [])]
+        # A file whose _mixins entries are all commented out parses to null; treat that as no mixins.
+        mixin_names = config.pop(self._params.mixins_field, None) or []
+        mixins = [self._read_mixin(mixin_name, debug_dir) for mixin_name in mixin_names]
         rendered = deep_merge([config, *mixins], self._params.list_merge_behaviour)
         self._debug_dump_yaml_if_needed(debug_dir, f"{CONFIGS_WITH_MIXINS_FOLDER}/{path.name}", rendered)
         return config, mixins

@@ -13,13 +13,16 @@ from phoenix.client.resources.experiments.types import RanExperiment
 from pydantic import Field
 
 from evaluations.common.constants import EVALS_RUN_NAME_PREFIX
-from evaluations.common.conversation import run_conversation
-from evaluations.common.filtering import format_record_list
+from evaluations.common.conversation import is_goal_record, run_conversation
+from evaluations.common.filtering import format_record_list, matches_any_pattern
 from evaluations.phoenix.configuration import PhoenixEvaluationConfig
 from evaluations.phoenix.evaluators.applicability import ApplicabilityFunction
-from evaluations.phoenix.evaluators.builders import build_evaluators_list
+from evaluations.phoenix.evaluators.builders import EvaluatorType, build_evaluators_list
+from evaluations.phoenix.evaluators.session import SessionEvaluatorType, build_session_evaluators_list
+from evaluations.phoenix.simulator import resolve_max_turns, simulate_conversation
 from tech_market_researcher.agents.main import TechMarketResearcherAgent, create_agent
 from tech_market_researcher.core.arguments import AgentCommandLineArguments
+from tech_market_researcher.core.collection_utils import partition
 from tech_market_researcher.core.common import BasePydanticModel
 from tech_market_researcher.core.configuration import ApplicationConfig
 from tech_market_researcher.core.environment import phoenix_server_uri
@@ -78,27 +81,22 @@ def _apply_record_filters(dataset: Dataset, record_filters: Sequence[str]) -> Da
     return filtered
 
 
-def _is_goal_example(example: Mapping[str, Any]) -> bool:
-    """Whether the example is goal-based rather than scripted."""
-    return "goal" in (example.get("input") or {})
+def _validate_evaluator_filters(evaluator_filters: Sequence[str]) -> None:
+    """Raise when the filters match no evaluator name in either the record or session family.
 
-
-def _drop_goal_examples(dataset: Dataset) -> Dataset:
-    """Return a copy of the dataset without the goal-based examples.
-
-    The conversation simulator is implemented in the MLflow harness only, so goal records
-    run there only; Phoenix skips them here.
+    Each family's builder tolerates a filter that selects none of its evaluators (the other
+    family may still have matches), so the typo check happens once here, over both families.
     """
-    kept = [example for example in dataset.examples if not _is_goal_example(example)]
-    skipped = len(dataset.examples) - len(kept)
-    if skipped:
-        logger.info(
-            "Skipped %d goal-based example(s); simulated conversations run in the MLflow harness only.",
-            skipped,
+    if not evaluator_filters:
+        return
+    names = [evaluator_type.value for evaluator_type in EvaluatorType] + [
+        session_type.value for session_type in SessionEvaluatorType
+    ]
+    if not any(matches_any_pattern(name, evaluator_filters) for name in names):
+        raise ValueError(
+            f"No evaluator matches the evaluator filter(s): {', '.join(evaluator_filters)}. "
+            f"Available names: {format_record_list(names)}."
         )
-    data = dataset.to_dict()
-    data["examples"] = kept
-    return Dataset.from_dict(data)
 
 
 class PhoenixEvaluateParams(BasePydanticModel):
@@ -171,6 +169,7 @@ def _log_missing_evaluations(
 def phoenix_evaluate(params: PhoenixEvaluateParams) -> None:
     """Evaluate the agent against the Phoenix dataset named by the config using its evaluators."""
     config = params.config
+    _validate_evaluator_filters(params.evaluator_filters)
     evaluators, applicability = build_evaluators_list(config, params.evaluator_filters)
 
     # Phoenix's sync API runs serially; the async API's `concurrency` parameter controls how
@@ -186,15 +185,64 @@ def phoenix_evaluate(params: PhoenixEvaluateParams) -> None:
     async def run() -> None:
         # The checkpointer binds to the loop it is built on, so build the agent on the same loop.
         agent = await create_agent(params.agent_args, params.config_mutations_hooks)
-
-        async def task(example_input: Mapping[str, Any]) -> dict[str, Any]:
-            """Run the example's turns as one agent session and return the conversation result."""
-            return await _predict_fn_for(agent, example_input)
-
         client = AsyncClient(base_url=phoenix_server_uri())
         dataset = await client.datasets.get_dataset(dataset=config.dataset_name)
         dataset = _apply_record_filters(dataset, params.record_filters)
-        dataset = _drop_goal_examples(dataset)
+        goal_examples, scripted_examples = partition(
+            dataset.examples, lambda example: is_goal_record(example.get("input"))
+        )
+        logger.info(
+            "Running %d scripted and %d goal-based example(s) from dataset '%s'.",
+            len(scripted_examples),
+            len(goal_examples),
+            config.dataset_name,
+        )
+        if not goal_examples and not evaluators:
+            raise ValueError(
+                "The evaluator filter(s) select session evaluators only, but the dataset contains no "
+                "goal-based examples, so nothing would be evaluated."
+            )
+        # Goal-based examples run through the conversation simulator, which needs the simulated
+        # user model and turn cap from the config; scripted examples run as their turns directly.
+        simulator = config.simulator
+        if goal_examples:
+            if simulator is None:
+                raise ValueError(
+                    f"The dataset contains {len(goal_examples)} goal-based example(s), but the config has no "
+                    "'simulator' section; set the simulated user model and turn cap to run them."
+                )
+            session_evaluators, session_applicability = build_session_evaluators_list(config, params.evaluator_filters)
+            # The experiment registry keys evaluators by name, so a record-level and a session-level
+            # evaluator sharing a name would silently drop one of the pair; the two families must
+            # stay name-disjoint.
+            overlapping = set(applicability) & set(session_applicability)
+            if overlapping:
+                raise ValueError(
+                    "Record-level and session-level evaluators share names, which the experiment "
+                    f"registry cannot keep apart: {', '.join(sorted(overlapping))}."
+                )
+            evaluators.extend(session_evaluators)
+            applicability.update(session_applicability)
+            logger.info(
+                "Simulating %d conversation(s) with the user model '%s' (max %d turn(s)).",
+                len(goal_examples),
+                simulator.user_model_name,
+                simulator.max_turns,
+            )
+
+        async def task(  # pylint: disable-next=redefined-builtin
+            input: Mapping[str, Any],
+            metadata: Mapping[str, Any] | None = None,
+        ) -> dict[str, Any]:
+            """Run the example: its scripted turns, or a simulated conversation for goal-based ones."""
+            if is_goal_record(input):
+                # Reached only for goal examples, which require a simulator (validated above).
+                assert simulator is not None
+                return await simulate_conversation(
+                    agent, input, resolve_max_turns(metadata, simulator.max_turns), simulator.user_model_name
+                )
+            return await _predict_fn_for(agent, input)
+
         async with agent:
             ran_experiment = await client.experiments.run_experiment(
                 dataset=dataset,

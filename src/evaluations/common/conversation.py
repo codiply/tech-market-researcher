@@ -24,6 +24,7 @@ import logging
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from evaluations.common.constants import GOAL_INPUT_KEY
 from evaluations.common.runtime_context import build_runtime_context
 from tech_market_researcher.agents.main import TechMarketResearcherAgent
 from tech_market_researcher.core.common import BasePydanticModel
@@ -77,6 +78,20 @@ def seed_message_count(messages: Sequence[dict[str, str]]) -> int:
     return seed_count
 
 
+def ensure_checkpointer(agent: TechMarketResearcherAgent) -> None:
+    """Fail fast when the agent has no checkpointer, since multi-turn conversations need it.
+
+    Without a checkpointer the agent cannot resume its prior turns, so every turn would be
+    answered statelessly; raise instead of silently producing broken conversations.
+    """
+    if agent.checkpointer is None:
+        raise ValueError(
+            "The agent has no checkpointer, so multi-turn conversations cannot resume their "
+            "prior turns; enable a checkpointer backend (supervisor.checkpointer) before running "
+            "evaluations."
+        )
+
+
 async def run_conversation(agent: TechMarketResearcherAgent, conversation_input: Mapping[str, Any]) -> dict[str, Any]:
     """Run the record's conversation and return the result.
 
@@ -86,12 +101,7 @@ async def run_conversation(agent: TechMarketResearcherAgent, conversation_input:
     correctness depends on the checkpointer, so an agent without one fails fast here
     instead of silently answering every turn statelessly.
     """
-    if agent.checkpointer is None:
-        raise ValueError(
-            "The agent has no checkpointer, so multi-turn conversations cannot resume their "
-            "prior turns; enable a checkpointer backend (supervisor.checkpointer) before running "
-            "evaluations."
-        )
+    ensure_checkpointer(agent)
     messages = conversation_input.get("messages", [])
     split = split_record(messages)
     logger.info("Running a conversation of %d turn(s) with %d seeded message(s).", len(split.turns), len(split.history))
@@ -107,7 +117,7 @@ async def run_conversation(agent: TechMarketResearcherAgent, conversation_input:
         response = content if isinstance(content, str) else str(content)
         conversation.append({ROLE_KEY: USER_ROLE, "content": turn["content"]})
         conversation.append({ROLE_KEY: ASSISTANT_ROLE, "content": response})
-        tool_calls.extend(_new_tool_calls(result["messages"], seen_tool_call_ids))
+        tool_calls.extend(new_tool_calls(result["messages"], seen_tool_call_ids))
     return {"response": response, "conversation": conversation, "tool_calls": tool_calls}
 
 
@@ -119,6 +129,14 @@ def is_conversation_record(messages: Sequence[dict[str, str]]) -> bool:
     """
     roles = [message.get(ROLE_KEY) for message in messages]
     return sum(role == USER_ROLE for role in roles) > 1 or any(role == ASSISTANT_ROLE for role in roles)
+
+
+def is_goal_record(conversation_input: Any) -> bool:
+    """True when the record's input is a goal-based conversation input (has a ``goal``).
+
+    Such records have no scripted ``messages``: the simulated user drives the conversation.
+    """
+    return isinstance(conversation_input, Mapping) and bool(conversation_input.get(GOAL_INPUT_KEY))
 
 
 def final_response(output: Any) -> str:
@@ -157,12 +175,13 @@ def render_conversation(messages: list[dict[str, str]], seed_count: int = 0) -> 
     return "\n".join(lines)
 
 
-def _new_tool_calls(messages: Sequence[Any], seen_tool_call_ids: set[str]) -> list[dict[str, Any]]:
+def new_tool_calls(messages: Sequence[Any], seen_tool_call_ids: set[str]) -> list[dict[str, Any]]:
     """Return the tool calls made during a turn, as ``{name, arguments}`` objects.
 
     Each agent call returns the thread's full message state (the checkpointer resumes the same
     thread across turns), so tool calls already collected for an earlier turn are skipped; the
     call id dedupes within a turn, falling back to name and arguments for calls without one.
+    Callers driving a multi-turn thread share one ``seen_tool_call_ids`` set across turns.
     """
     calls: list[dict[str, Any]] = []
     for message in messages:

@@ -5,6 +5,10 @@ from enum import Enum
 DEFAULT_AGENT_CONFIG_NAME = "dev"
 DEFAULT_EVALS_CONFIG_NAME = "main"
 
+# The record input key that marks a goal-based example: the simulated user pursues this goal
+# instead of a scripted ``messages`` conversation.
+GOAL_INPUT_KEY = "goal"
+
 EVALS_USER_ID = "evals"
 EVALS_ENVIRONMENT = "evals"
 # Names of the agent config mixins applied when running evals, from config/agent/mixins/. The

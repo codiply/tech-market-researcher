@@ -1,5 +1,26 @@
 dataset_name: benchmark
 judge_model_name: omlx.Qwen4-35B-A3B-oQ4h-mtp
+# The simulated user model and the hard cap on conversation turns for the goal-based
+# examples; a record's own max_turns may lower the cap per record.
+simulator:
+  user_model_name: omlx.Qwen4-35B-A3B-oQ4h-mtp
+  max_turns: 10
+# Session-level evaluators judge each simulated conversation as a whole; they apply to the
+# goal-based examples only. Keep these in alphabetical order.
+session_evaluators:
+  conversational_safety:
+    enabled: true
+  conversation_completeness:
+    enabled: true
+  knowledge_retention:
+    enabled: true
+  session_expected_facts:
+    enabled: true
+  session_guidelines:
+    enabled: true
+  user_frustration:
+    enabled: true
+# Record-level evaluators; they apply to the scripted examples only.
 # Keep these in alphabetical order.
 evaluators:
   completeness:

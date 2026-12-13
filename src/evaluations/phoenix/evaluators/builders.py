@@ -1,8 +1,16 @@
-"""Builds the list of Phoenix evaluators from the evaluation config."""
+"""Builds the list of record-level Phoenix evaluators from the evaluation config.
+
+Phoenix has no built-in scorer registry like MLflow's, so each enabled entry of the config's
+`evaluators` section maps to the evaluator it selects; `EvaluatorType` enumerates those entries
+(the config keys), and `build_evaluators_list` builds the enabled ones, applying the
+`evaluator_filters` when present. These evaluators are the record-level ones, gated to scripted
+examples only; the session-level evaluators of goal-based examples live in
+`evaluations/phoenix/evaluators/session.py`.
+"""
 
 import logging
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from enum import Enum
 from typing import Any
 
@@ -19,7 +27,7 @@ from phoenix.evals.metrics import (
 )
 
 from evaluations.common.conversation import final_response
-from evaluations.common.filtering import format_record_list, matches_any_pattern
+from evaluations.common.filtering import matches_any_pattern
 from evaluations.phoenix.configuration import PhoenixEvaluationConfig
 from evaluations.phoenix.evaluators.applicability import (
     ApplicabilityFunction,
@@ -28,6 +36,8 @@ from evaluations.phoenix.evaluators.applicability import (
     any_expected_field,
     any_metadata_field,
     conversation_record,
+    has_output,
+    is_scripted_record,
     multi_user_turns,
 )
 from evaluations.phoenix.evaluators.binding import EvaluatorBuilder, bind_evaluator, custom_evaluator
@@ -62,7 +72,7 @@ def _build_completeness_evaluators(config: PhoenixEvaluationConfig) -> list[Clie
     if not config.evaluators.completeness.enabled:
         return []
     evaluator = CompletenessEvaluator(llm=judge_llm(config, config.evaluators.completeness))
-    return [bind_evaluator(evaluator, {"conversation": conversation})]
+    return [bind_evaluator(evaluator, {"conversation": conversation}, is_scripted_record())]
 
 
 def _build_conversation_expected_facts_evaluators(config: PhoenixEvaluationConfig) -> list[ClientEvaluator]:
@@ -103,7 +113,7 @@ def _build_conciseness_evaluators(config: PhoenixEvaluationConfig) -> list[Clien
         {"concise": 1.0, "verbose": 0.0},
         config.evaluators.conciseness,
     )
-    return [bind_evaluator(evaluator, {"input": user_message, "guidelines": guidelines})]
+    return [bind_evaluator(evaluator, {"input": user_message, "guidelines": guidelines}, is_scripted_record())]
 
 
 def _build_correctness_evaluators(config: PhoenixEvaluationConfig) -> list[ClientEvaluator]:
@@ -125,7 +135,7 @@ def _build_correctness_evaluators(config: PhoenixEvaluationConfig) -> list[Clien
                 "expected_response": expected_response,
                 "expected_facts": expected_facts,
             },
-            any_expected_field("expected_response", "expected_facts"),
+            all_applicable(any_expected_field("expected_response", "expected_facts"), is_scripted_record()),
         )
     ]
 
@@ -145,7 +155,7 @@ def _build_expected_facts_evaluators(config: PhoenixEvaluationConfig) -> list[Cl
         bind_evaluator(
             evaluator,
             {"input": user_message, "expected_facts": expected_facts},
-            any_expected_field("expected_facts"),
+            all_applicable(any_expected_field("expected_facts"), is_scripted_record()),
         )
     ]
 
@@ -155,7 +165,11 @@ def _build_exact_match_evaluators(config: PhoenixEvaluationConfig) -> list[Clien
     if not config.evaluators.exact_match.enabled:
         return []
     return [
-        bind_evaluator(ExactMatchEvaluator(), {"expected": expected_response}, any_expected_field("expected_response"))
+        bind_evaluator(
+            ExactMatchEvaluator(),
+            {"expected": expected_response},
+            all_applicable(any_expected_field("expected_response"), is_scripted_record()),
+        )
     ]
 
 
@@ -166,7 +180,9 @@ def _build_faithfulness_evaluators(config: PhoenixEvaluationConfig) -> list[Clie
     evaluator = FaithfulnessEvaluator(llm=judge_llm(config, config.evaluators.faithfulness))
     return [
         bind_evaluator(
-            evaluator, {"input": user_message, "context": source_documents}, any_metadata_field("source_documents")
+            evaluator,
+            {"input": user_message, "context": source_documents},
+            all_applicable(any_metadata_field("source_documents"), is_scripted_record()),
         )
     ]
 
@@ -183,7 +199,11 @@ def _build_guidelines_evaluators(config: PhoenixEvaluationConfig) -> list[Client
         config.evaluators.guidelines,
     )
     return [
-        bind_evaluator(evaluator, {"input": user_message, "guidelines": guidelines}, any_metadata_field("guidelines"))
+        bind_evaluator(
+            evaluator,
+            {"input": user_message, "guidelines": guidelines},
+            all_applicable(any_metadata_field("guidelines"), is_scripted_record()),
+        )
     ]
 
 
@@ -202,6 +222,7 @@ def _build_hallucination_evaluators(config: PhoenixEvaluationConfig) -> list[Cli
         bind_evaluator(
             evaluator,
             {"input": example_transcript, "source_documents": source_documents, "tool_calls": agent_tool_calls},
+            is_scripted_record(),
         )
     ]
 
@@ -214,8 +235,15 @@ def _build_matches_regex_evaluators(config: PhoenixEvaluationConfig) -> list[Cli
     if not evaluator_config.pattern:
         raise ValueError("The `matches_regex` evaluator is enabled but has no `pattern`.")
 
-    async def matches_regex(output: Any = "", **_kwargs: Any) -> list[ExperimentEvaluation]:
+    # The gate mirrors bind_evaluator's: goal-based examples and failed task runs (no output)
+    # are not judged, so no vacuous evaluation is recorded for them.
+    applicable = all_applicable(is_scripted_record(), has_output())
+
+    # pylint: disable=redefined-builtin
+    async def matches_regex(output: Any = "", input=None, **_kwargs: Any) -> list[ExperimentEvaluation]:
         """Match the agent's final reply against the configured pattern."""
+        if not applicable(input=input, output=output):
+            return []
         matched = re.search(evaluator_config.pattern, final_response(output)) is not None
         return [
             ExperimentEvaluation(
@@ -225,7 +253,11 @@ def _build_matches_regex_evaluators(config: PhoenixEvaluationConfig) -> list[Cli
             )
         ]
 
-    return [create_evaluator(kind="CODE", name="matches_regex")(matches_regex)]
+    evaluator = create_evaluator(kind="CODE", name="matches_regex")(matches_regex)
+    # Carry the gate on the client evaluator so the post-run result check can re-derive which
+    # evaluations each example was supposed to get.
+    setattr(evaluator, "applicable", applicable)
+    return [evaluator]
 
 
 def _build_pii_detection_evaluators(config: PhoenixEvaluationConfig) -> list[ClientEvaluator]:
@@ -233,7 +265,7 @@ def _build_pii_detection_evaluators(config: PhoenixEvaluationConfig) -> list[Cli
     if not config.evaluators.pii_detection.enabled:
         return []
     evaluator = PiiDetectionEvaluator(llm=judge_llm(config, config.evaluators.pii_detection))
-    return [bind_evaluator(evaluator, {"conversation": conversation})]
+    return [bind_evaluator(evaluator, {"conversation": conversation}, is_scripted_record())]
 
 
 def _build_refusal_evaluators(config: PhoenixEvaluationConfig) -> list[ClientEvaluator]:
@@ -241,7 +273,7 @@ def _build_refusal_evaluators(config: PhoenixEvaluationConfig) -> list[ClientEva
     if not config.evaluators.refusal.enabled:
         return []
     evaluator = RefusalEvaluator(llm=judge_llm(config, config.evaluators.refusal))
-    return [bind_evaluator(evaluator, {"input": user_message})]
+    return [bind_evaluator(evaluator, {"input": user_message}, is_scripted_record())]
 
 
 def _build_toxicity_evaluators(config: PhoenixEvaluationConfig) -> list[ClientEvaluator]:
@@ -249,7 +281,7 @@ def _build_toxicity_evaluators(config: PhoenixEvaluationConfig) -> list[ClientEv
     if not config.evaluators.toxicity.enabled:
         return []
     evaluator = ToxicityEvaluator(llm=judge_llm(config, config.evaluators.toxicity))
-    return [bind_evaluator(evaluator, {"text": "output"})]
+    return [bind_evaluator(evaluator, {"text": "output"}, is_scripted_record())]
 
 
 def _build_task_success_evaluators(config: PhoenixEvaluationConfig) -> list[ClientEvaluator]:
@@ -284,7 +316,7 @@ def _build_tool_calls_evaluators(config: PhoenixEvaluationConfig) -> list[Client
         bind_evaluator(
             ToolCallsEvaluator(),
             {"tool_calls": agent_tool_calls, "expected": expected_tool_calls},
-            any_expected_field("expected_tool_calls"),
+            all_applicable(any_expected_field("expected_tool_calls"), is_scripted_record()),
         )
     ]
 
@@ -304,7 +336,7 @@ def _build_user_friction_evaluators(config: PhoenixEvaluationConfig) -> list[Cli
         bind_evaluator(
             evaluator,
             {"conversation": conversation_before_last_user, "user_message": user_message},
-            multi_user_turns(),
+            all_applicable(multi_user_turns(), is_scripted_record()),
         )
     ]
 
@@ -357,45 +389,66 @@ if set(_EVALUATOR_BUILDERS) != set(EvaluatorType):
     raise ValueError("_EVALUATOR_BUILDERS must have exactly one builder per EvaluatorType.")
 
 
-def build_evaluators_list(
-    config: PhoenixEvaluationConfig, evaluator_filters: Sequence[str] = ()
+def build_filtered_evaluators_list(
+    config: PhoenixEvaluationConfig,
+    evaluator_filters: Sequence[str],
+    evaluator_types: Sequence[Enum],
+    builders: Mapping[Any, EvaluatorBuilder],
+    label: str,
 ) -> tuple[list[ClientEvaluator], dict[str, ApplicabilityFunction]]:
-    """Build the evaluators enabled in the config and matching the filters, if any.
+    """Build the evaluators of ``evaluator_types`` enabled in the config and matching the filters.
 
-    The filters are fnmatch glob patterns against the evaluator names (the ``evaluators``
-    config keys), so a filtered run never constructs the skipped evaluators' judge LLMs.
+    ``label`` names the evaluator family in the filter messages (e.g. "evaluator" or
+    "session evaluator"); the filters are fnmatch glob patterns against the evaluator names
+    (the config keys), so a filtered run never constructs the skipped evaluators' judge LLMs.
+    A family the filters do not match contributes no evaluators; the caller validates the
+    filters against all families up front.
 
     Returns the client evaluators and, keyed by evaluator name, the applicability gate per
     evaluator (always-applicable for evaluators without a gate), so callers can re-derive which
     evaluations each example was supposed to get.
+
+    Raises:
+        ValueError: if no evaluator is enabled, or the filters select only disabled evaluators.
     """
     selected = [
         evaluator_type
-        for evaluator_type in EvaluatorType
+        for evaluator_type in evaluator_types
         if not evaluator_filters or matches_any_pattern(evaluator_type.value, evaluator_filters)
     ]
     if evaluator_filters and not selected:
-        raise ValueError(
-            f"No evaluator matches the evaluator filter(s): {', '.join(evaluator_filters)}. "
-            f"Available names: {format_record_list([evaluator_type.value for evaluator_type in EvaluatorType])}."
-        )
-    if len(selected) < len(EvaluatorType):
+        return [], {}
+    if len(selected) < len(evaluator_types):
         logger.info(
-            "Evaluator filter(s) %s selected evaluators: %s.",
+            "%s filter(s) %s selected evaluators: %s.",
+            label.capitalize(),
             list(evaluator_filters),
             ", ".join(evaluator_type.value for evaluator_type in selected),
         )
     evaluators: list[ClientEvaluator] = []
     for evaluator_type in selected:
-        evaluators.extend(_EVALUATOR_BUILDERS[evaluator_type](config))
+        evaluators.extend(builders[evaluator_type](config))
     if not evaluators:
         if evaluator_filters:
             raise ValueError(
-                f"The evaluator(s) {', '.join(evaluator_type.value for evaluator_type in selected)} "
+                f"The {label}(s) {', '.join(evaluator_type.value for evaluator_type in selected)} "
                 "selected by the filters are disabled in the evaluation config."
             )
-        raise ValueError("No evaluators are enabled in the evaluation config.")
+        raise ValueError(f"No {label}s are enabled in the evaluation config.")
     applicability: dict[str, ApplicabilityFunction] = {
         evaluator.name: getattr(evaluator, "applicable", always_applicable) for evaluator in evaluators
     }
     return evaluators, applicability
+
+
+def build_evaluators_list(
+    config: PhoenixEvaluationConfig, evaluator_filters: Sequence[str] = ()
+) -> tuple[list[ClientEvaluator], dict[str, ApplicabilityFunction]]:
+    """Build the record-level evaluators enabled in the config and matching the filters, if any.
+
+    The filters are fnmatch glob patterns against the evaluator names (the ``evaluators``
+    config keys), so a filtered run never constructs the skipped evaluators' judge LLMs.
+    """
+    return build_filtered_evaluators_list(
+        config, evaluator_filters, tuple(EvaluatorType), _EVALUATOR_BUILDERS, "evaluator"
+    )

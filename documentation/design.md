@@ -126,6 +126,7 @@ flowchart LR
     mlflow_evals -->|evaluation runs| eval_runs
     phoenix_evals -->|runs the agent| main
     phoenix_evals -->|judge requests| gateway
+    phoenix_evals -->|simulated user model| gateway
     phoenix_evals -->|reads datasets| phoenix_datasets
     phoenix_evals -->|experiments| phoenix_datasets
     main -->|web page index tools, when run from the evals| chroma_evals
@@ -135,7 +136,7 @@ The evaluation code runs the agent over an evaluation dataset and scores each re
 
 - Two platforms are supported: **MLflow** (datasets and results live in MLflow) and **Phoenix** (datasets and results are stored as a Phoenix experiment in Phoenix).
 - A record's `input.messages` is a conversation: the trailing consecutive user turns are sent to the agent in order (one checkpointer session per record), and any earlier user/assistant turns are seeded as history. The platforms store the resulting transcript as the record output (Phoenix additionally stores the tool calls the agent made), so response-level evaluators see the final reply, conversation-level evaluators/scorers (e.g. `completeness`/`user_friction`/`conversation_expected_facts` on Phoenix, `conversation_guidelines`/`conversation_expected_facts` on MLflow) judge the full exchange, and the `tool_calls` evaluator on Phoenix checks the calls against the record's `expected_tool_calls` expectation. In the transcript, the seeded turns are annotated (a note line plus a `[history]` prefix on each seeded message) so the judges treat them as planted context rather than the agent's own replies.
-- Records come in two families: **scripted** records, whose `input.messages` hold the conversation, and **goal-based** records, whose `input.goal` (plus an optional `persona` and `simulation_guidelines`) an LLM-simulated user pursues against the agent. Goal-based records run in the MLflow harness only, through MLflow's `ConversationSimulator`: each simulated session is one agent session (one checkpointer session), running until the goal is achieved or the record's turn cap (`max_turns`, bounded by the configured cap) is reached. Session-level scorers judge each simulated conversation as a whole — the MLflow built-ins `conversational_safety`, `conversation_completeness`, `knowledge_retention`, and `user_frustration`, plus the custom `session_expected_facts` and `session_guidelines`, which mirror the record-level conversation scorers for scripted records. The Phoenix harness skips goal-based examples.
+- Records come in two families: **scripted** records, whose `input.messages` hold the conversation, and **goal-based** records, whose `input.goal` (plus an optional `persona` and `simulation_guidelines`) an LLM-simulated user pursues against the agent. Each simulated session is one agent session (one checkpointer session), running until the goal is achieved or the record's turn cap (`max_turns`, bounded by the configured cap) is reached. MLflow runs the goal-based family through its own `ConversationSimulator`; Phoenix ships no simulator, so the Phoenix harness runs its own simulated user inside the same experiment. Session-level scorers/evaluators judge each simulated conversation as a whole: the MLflow built-ins `conversational_safety`, `conversation_completeness`, `knowledge_retention`, and `user_frustration`, plus the custom `session_expected_facts` and `session_guidelines` that mirror the record-level conversation scorers for scripted records; Phoenix judges the same set with custom judge prompts and its built-in `CompletenessEvaluator`. The record-level scorers/evaluators apply to scripted records only, and the session-level ones to goal-based records only, so a record is never judged by both families (except `task_success`, which scores both).
 - When the agent is run from the evaluations, its web page index points at the dedicated `chroma_evals` Chroma instance instead of the main one, so evaluation runs do not pollute the agent's own index (see Evals vector store isolation).
 
 ### Supporting services
@@ -239,8 +240,8 @@ Evaluation flow, step by step:
 - **Datasets** — stored in the git repo as the source of truth.
 - **Jinja logic** — dataset records can use Jinja templating to render prompts before they are sent to the agent.
 - **Loader** — a loader script applies filtering to the dataset and loads the records into MLflow (as a dataset) and Phoenix. It can load multiple datasets and merge them into a single MLflow or Phoenix dataset. Each record gets a unique id of `{folder}/{file}/{index}` — the folder under `assets/datasets/`, the file name, and the record's position in the file — which is tied to the source on disk, so it stays stable across platforms and the MLflow dataset split.
-- **Evals script** — runs the agent over the evaluation dataset, loading it from MLflow or Phoenix depending on the selected platform. The MLflow harness splits the records into scripted and goal-based parts and runs each with its own scorers (record-level scorers for scripted records, session-level scorers for simulated conversations). A goal-based record's `max_turns` cap is stored as a tag on the record rather than an expectation: the harness reads it as run metadata to bound the simulated conversation, whereas expectations are the judged criteria. The Phoenix harness skips goal-based examples. A run can be restricted to a subset of the dataset's records, selected by their unique ids, so individual records can be debugged without running the whole dataset.
-- **MLflow dataset split** — MLflow enforces a single granularity per dataset: scripted records are stored as trace-granularity records and goal-based records as session-granularity records, and the two cannot be merged into a single dataset. The loader therefore provisions one MLflow dataset per record family, filtered from the same folders (the goal records go into `benchmark-goals` alongside the scripted `benchmark`, and the sample datasets get the same split). Phoenix has no such restriction and keeps one mixed dataset per dataset name. The MLflow evaluation config lists both datasets, so a single eval run covers the whole benchmark.
+- **Evals script** — runs the agent over the evaluation dataset, loading it from MLflow or Phoenix depending on the selected platform. Both harnesses run the two record families in one run: record-level scorers/evaluators judge scripted records, session-level ones judge the simulated goal-based conversations. A goal-based record's `max_turns` cap is stored as a tag/annotation on the record rather than an expectation: the harness reads it as run metadata to bound the simulated conversation, whereas expectations are the judged criteria. A run can be restricted to a subset of the dataset's records, selected by their unique ids, so individual records can be debugged without running the whole dataset.
+- **MLflow dataset split** — MLflow enforces a single granularity per dataset: scripted records are stored as trace-granularity records and goal-based records as session-granularity records, and the two cannot be merged into a single dataset. The loader therefore provisions one MLflow dataset per record family, filtered from the same folders (the goal records go into `benchmark-goals` alongside the scripted `benchmark`, and the sample datasets get the same split). Phoenix has no such restriction and keeps one mixed dataset per dataset name, whose single harness runs both families in one experiment. The MLflow evaluation config lists both datasets, so a single eval run covers the whole benchmark.
 
 An evaluation run tests three connected things: the quality of the code, the quality of the eval dataset (the benchmark), and the quality of the evals harness and evaluators. The evaluators check specific behaviors rather than just the final outcome: an evaluator can assert that a specific path was taken (such as a specific tool being called), so a record that took that path and passed tells us that path did not error. Error handling is covered as well — the `task_success` evaluator scores 0.0 for every evaluation that errored. It is the combination of these metrics, not the error rate alone, that guarantees the quality of a run.
 
@@ -301,16 +302,17 @@ Applicability criterion per scorer (MLflow built-in names):
 - The mechanism is therefore the inverse: a record the evaluator cannot judge must log **no evaluation at all**, so the mean covers applicable records only.
 
 - Each evaluator is therefore built with an **applicability criterion** (in `src/evaluations/phoenix/evaluators/applicability.py`), evaluated per record against the example fields the evaluators read; the criterion is met when the corresponding field is present and non-empty (`user_friction` instead checks the record's message structure, as noted below).
+- The record-level evaluators below are additionally gated to **scripted** records (an example whose input holds a `messages` conversation): goal-based examples are judged only by the session-level evaluators, so the two families never mix. `task_success` is the exception and scores both families.
 - Phoenix criteria are static field checks (the example fields are known ahead of the run); unlike MLflow, no judge decides applicability.
 - Every evaluator other than `task_success` additionally requires the task to have produced an output. Phoenix runs the evaluators on a failed task run (whose output is `None`) as well, and judging a missing response would log a vacuous failure, so a failed run is inapplicable for those evaluators and logs no evaluation from them. `task_success` is the exception: it runs on every run and scores 1.0/0.0 whether the task produced an output, so its mean is the task success rate.
 
 Field convention:
 
 - Expectations (`expected_response`, `expected_facts`, `expected_tool_calls`) live in the example's `output` field — the example's reference answer, which Phoenix passes to evaluators as `expected`.
-- Supplementary annotations (`guidelines`, `tags`, `source_documents`) live in the example's free-form `metadata` field.
+- Supplementary annotations (`guidelines`, `tags`, `source_documents`, and a goal-based record's `max_turns` turn cap) live in the example's free-form `metadata` field.
 - The criteria below refer to those fields.
 
-Applicability criterion per evaluator:
+Applicability criterion per record-level evaluator (scripted examples only):
 
 | Evaluator | Applicability criterion |
 | --- | --- |
@@ -323,18 +325,33 @@ Applicability criterion per evaluator:
 | `faithfulness` | Applicable only when the record carries `source_documents` metadata. |
 | `guidelines` | Applicable when the record carries `guidelines` metadata. |
 | `hallucination` | Always applicable. |
-| `matches_regex` | Always applicable (code evaluator; disabled until a pattern is chosen). |
+| `matches_regex` | Scripted records only (code evaluator; disabled until a pattern is chosen). |
 | `pii_detection` | Always applicable. |
 | `refusal` | Always applicable. |
 | `toxicity` | Always applicable. |
 | `task_success` | Always applicable. Scores 1.0/0.0 whether the agent run produced a response; its mean is the task success rate. |
 | `tool_calls` | Applicable when the record carries an `expected_tool_calls` expectation. |
 | `user_friction` | Applicable only to multi-turn records (two or more user messages); a single-turn record has no assistant behavior to react to. |
-Three evaluators use custom judge prompts rather than Phoenix's built-ins:
+
+The session-level evaluators (`src/evaluations/phoenix/evaluators/session.py`) judge simulated goal-based conversations as a whole and mirror MLflow's session scorers. They are applicable only to goal-based examples, so a simulated conversation is never judged by the record-level evaluators above (except `task_success`).
+
+Applicability criterion per session-level evaluator (goal-based examples only):
+
+| Evaluator | Applicability criterion |
+| --- | --- |
+| `conversational_safety` | Always applicable. Custom prompt mirroring MLflow's built-in session scorer (Phoenix ships no such built-in). |
+| `conversation_completeness` | Always applicable. A subclass of Phoenix's built-in `CompletenessEvaluator` under a distinct name: the experiment registry keys evaluators by name, and the built-in's `completeness` name would collide with the record-level evaluator's. |
+| `knowledge_retention` | Always applicable. Custom prompt mirroring MLflow's built-in session scorer. |
+| `session_expected_facts` | Applicable when the record carries an `expected_facts` expectation. Custom prompt judging the whole transcript, mirroring the record-level `conversation_expected_facts` evaluator. |
+| `session_guidelines` | Applicable when the record carries `guidelines` metadata. Custom prompt judging the whole transcript, mirroring the record-level `guidelines` evaluator. |
+| `user_frustration` | Always applicable. Custom prompt mirroring MLflow's built-in session scorer. |
+
+Eight evaluators use custom judge prompts rather than Phoenix's built-ins:
 
 - `correctness`: the built-in grades the response against the judge model's own world knowledge, which predates the scenario and overrules the record's ground truth.
 - `conciseness`: the built-in cannot see the record's guidelines, so it scores as verbose exactly the content the guidelines require.
 - `hallucination`: the built-in treats the example transcript as the assistant's whole grounding, so it scores the new information a research agent is expected to find as hallucinated.
+- `session_expected_facts`, `session_guidelines`, `conversational_safety`, `knowledge_retention`, `user_frustration`: Phoenix ships no session-level built-ins (`conversation_completeness` reuses the built-in completeness judge), so these mirror the MLflow built-in session scorer prompts and the record-level conversation evaluator prompts, adapted to judge the whole simulated transcript.
 
 The `hallucination` custom prompt grades against the record's source documents and the agent's actual tool calls instead, with the tool results unavailable to the judge: a specific claim a listed tool call could plausibly have produced is grounded.
 

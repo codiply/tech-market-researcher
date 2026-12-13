@@ -102,11 +102,19 @@ def _parse_json_object(text: str) -> dict[str, Any]:
     return json.loads(candidate[start : end + 1])
 
 
-def judge_llm(config: PhoenixEvaluationConfig, evaluator_config: BaseEvaluatorConfig) -> LLM:
-    """Return the judge LLM for an evaluator, honoring any per-evaluator model override."""
+def gateway_llm(model_name: str) -> LLM:
+    """Return an LLM for the named AI Gateway model, reached with the gateway's dummy key.
+
+    Used by the evaluators' judges and by the simulated user model (see evaluations/phoenix/simulator.py).
+    """
     return JudgeLLM(
         provider="openai",
-        model=evaluator_config.model_name_override or config.judge_model_name,
+        model=model_name,
         base_url=ai_gateway_base_url(),
         api_key="dummy",
     )
+
+
+def judge_llm(config: PhoenixEvaluationConfig, evaluator_config: BaseEvaluatorConfig) -> LLM:
+    """Return the judge LLM for an evaluator, honoring any per-evaluator model override."""
+    return gateway_llm(evaluator_config.model_name_override or config.judge_model_name)

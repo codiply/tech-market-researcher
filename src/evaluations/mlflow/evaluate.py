@@ -17,12 +17,12 @@ from mlflow.tracing.processor.base_mlflow import flush_all_batch_processors
 from pydantic import Field
 
 from evaluations.common.constants import EVALS_RUN_NAME_PREFIX, EVALS_SESSION_ID_PREFIX
-from evaluations.common.conversation import run_conversation
-from evaluations.common.filtering import format_record_list
+from evaluations.common.conversation import ensure_checkpointer, is_goal_record, run_conversation
+from evaluations.common.filtering import format_record_list, matches_any_pattern
 from evaluations.common.runtime_context import build_runtime_context
 from evaluations.mlflow.configuration import HarnessConfig, MlflowEvaluationConfig
-from evaluations.mlflow.scorers.builders import build_scorers_list
-from evaluations.mlflow.scorers.session import build_session_scorers_list
+from evaluations.mlflow.scorers.builders import ScorerType, build_scorers_list
+from evaluations.mlflow.scorers.session import SessionScorerType, build_session_scorers_list
 from tech_market_researcher.agents.main import TechMarketResearcherAgent, create_agent
 from tech_market_researcher.core.arguments import AgentCommandLineArguments
 from tech_market_researcher.core.collection_utils import partition
@@ -114,6 +114,24 @@ def _apply_record_filters(records: list[DatasetRecord], record_filters: Sequence
     return filtered
 
 
+def _validate_scorer_filters(scorer_filters: Sequence[str]) -> None:
+    """Raise when the filters match no scorer name in either the record or session family.
+
+    Each family's builder tolerates a filter that selects none of its scorers (the other
+    family may still have matches), so the typo check happens once here, over both families.
+    """
+    if not scorer_filters:
+        return
+    names = [scorer_type.value for scorer_type in ScorerType] + [
+        session_type.value for session_type in SessionScorerType
+    ]
+    if not any(matches_any_pattern(name, scorer_filters) for name in names):
+        raise ValueError(
+            f"No scorer matches the scorer filter(s): {', '.join(scorer_filters)}. "
+            f"Available names: {format_record_list(names)}."
+        )
+
+
 def _record_max_turns(record: DatasetRecord, cap: int) -> int:
     """Return the record's conversation-turn cap: the record's own max_turns tag, or the cap."""
     tag = (record.tags or {}).get("max_turns")
@@ -132,7 +150,7 @@ def _record_max_turns(record: DatasetRecord, cap: int) -> int:
 
 def _is_goal_record(record: DatasetRecord) -> bool:
     """Whether the record is goal-based (drives a simulated conversation) rather than scripted."""
-    return "goal" in record.inputs
+    return is_goal_record(record.inputs)
 
 
 async def _simulated_turn(
@@ -149,12 +167,7 @@ async def _simulated_turn(
     [transcript]}`` envelope: the simulator extracts the last assistant reply, and the
     session scorers read the full transcript from it.
     """
-    if agent.checkpointer is None:
-        raise ValueError(
-            "The agent has no checkpointer, so simulated conversation turns cannot resume "
-            "their prior turns; enable a checkpointer backend (supervisor.checkpointer) "
-            "before running evaluations."
-        )
+    ensure_checkpointer(agent)
     if mlflow_session_id not in sessions:
         sessions[mlflow_session_id] = build_runtime_context(
             {**context, "session_id": f"{EVALS_SESSION_ID_PREFIX}{mlflow_session_id}"}
@@ -202,6 +215,10 @@ def _run_simulated_part(
     """
     if not records:
         return
+    session_scorers: list[Scorer] = build_session_scorers_list(config, scorer_filters)
+    if not session_scorers:
+        logger.info("Scorer filter(s) selected no session scorers; skipping the goal-based records.")
+        return
     simulator_config = config.simulator
     if simulator_config is None:
         raise ValueError(
@@ -212,7 +229,6 @@ def _run_simulated_part(
     for record in records:
         max_turns = _record_max_turns(record, simulator_config.max_turns)
         groups.setdefault(max_turns, []).append({**record.inputs, "expectations": record.expectations})
-    session_scorers: list[Scorer] = build_session_scorers_list(config, scorer_filters)
     # One runtime context per simulated session, created lazily on the first turn.
     sessions: dict[str, AgentRuntimeContext] = {}
 
@@ -267,6 +283,9 @@ def _run_scripted_part(
 
     # The judge runs against the AI Gateway endpoint of the active tracking server.
     scorers: list[Scorer] = build_scorers_list(config, scorer_filters)
+    if not scorers:
+        logger.info("Scorer filter(s) selected no record-level scorers; skipping the scripted records.")
+        return
     mlflow.genai.evaluate(data=data, predict_fn=predict_fn, scorers=scorers)
 
 
@@ -318,6 +337,7 @@ class MlflowEvaluateParams(BasePydanticModel):
 def mlflow_evaluate(params: MlflowEvaluateParams) -> None:
     """Evaluate the agent against the MLflow datasets named by the config using their guidelines."""
     config = params.config
+    _validate_scorer_filters(params.scorer_filters)
     _apply_harness_env(config.harness)
     mlflow.set_tracking_uri(mlflow_server_uri())
     # MLflow's evaluation harness runs each record on its own short-lived event loop, but

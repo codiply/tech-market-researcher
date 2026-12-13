@@ -13,13 +13,14 @@ from evaluations.common.conversation import (
 from evaluations.common.fields import get_field, get_field_list
 from evaluations.common.prompts import bullets
 
-# The dataset example fields the evaluators read from, kept in sync with to_phoenix_example in
-# bootstrapping/datasets/phoenix.py (which uploads the full record as the example; fields no evaluator reads
-# are inert on this platform):
+# The dataset example fields the evaluators and the harness read from, kept in sync with
+# to_phoenix_example in bootstrapping/datasets/phoenix.py (which uploads the full record as the
+# example; fields no evaluator or the harness reads are inert on this platform):
 #   example output:   expected_response, expected_facts, expected_tool_calls
-#   example metadata: guidelines, tags, source_documents
+#   example metadata: guidelines, tags, source_documents, max_turns
 # The benchmark dataset populates all of these; examples without a field simply make the
-# evaluators that need it inapplicable.
+# evaluators that need it inapplicable. The max_turns metadata is read by the harness (the
+# conversation simulator, see evaluations/phoenix/simulator.py), not by an evaluator.
 
 
 # The input/metadata extractors below are Phoenix input-mapping functions: their parameters

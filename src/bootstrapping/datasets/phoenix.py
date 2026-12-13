@@ -28,9 +28,10 @@ class PhoenixExample(BaseModel):
 def to_phoenix_example(record: DatasetRecord) -> PhoenixExample:
     """Map a local dataset record to its Phoenix representation.
 
-    Guidelines and tags go to example metadata; the expectations go to the example output
-    (the record's expected/reference output). The evaluations read both places back:
-    see the field convention documented in evaluations/phoenix/evaluators/extractors.py.
+    Guidelines, tags and (for goal-based records) the max_turns cap go to example metadata;
+    the expectations go to the example output (the record's expected/reference output). The
+    evaluations read both places back: see the field convention documented in
+    evaluations/phoenix/evaluators/extractors.py.
     """
     metadata: dict[str, object] = {}
     if record.guidelines:
@@ -39,6 +40,11 @@ def to_phoenix_example(record: DatasetRecord) -> PhoenixExample:
         metadata["tags"] = record.tags
     if record.source_documents:
         metadata["source_documents"] = record.source_documents
+    # A goal-based record's max_turns cap is stored as example metadata, not as an expectation:
+    # the harness reads it as run metadata to bound the simulated conversation, mirroring the
+    # MLflow harness reading the record's max_turns tag.
+    if record.max_turns is not None:
+        metadata["max_turns"] = record.max_turns
     output: dict[str, object] = {}
     if record.expected_response:
         output["expected_response"] = record.expected_response

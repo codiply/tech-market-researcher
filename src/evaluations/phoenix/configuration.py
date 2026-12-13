@@ -58,6 +58,35 @@ class EvaluatorsConfig(BasePydanticModel):
     user_friction: BaseEvaluatorConfig
 
 
+class SimulatorConfig(BasePydanticModel):
+    """Settings for the simulated-conversation run of the goal-based examples.
+
+    Phoenix ships no conversation simulator, so the evals run their own (see
+    evaluations/phoenix/simulator.py); MLflow runs the same records through its
+    ``ConversationSimulator`` instead.
+    """
+
+    # The AI Gateway endpoint serving the simulated user model.
+    user_model_name: str
+    # Hard cap on the conversation turns; a record's own max_turns may lower it.
+    max_turns: int = Field(gt=0)
+
+
+class SessionEvaluatorsConfig(BasePydanticModel):
+    """Session-level evaluators that judge a simulated conversation as a whole.
+
+    They apply to the goal-based examples only; the record-level `evaluators` apply to the
+    scripted examples only. Keep these in alphabetical order.
+    """
+
+    conversational_safety: BaseEvaluatorConfig = BaseEvaluatorConfig()
+    conversation_completeness: BaseEvaluatorConfig = BaseEvaluatorConfig()
+    knowledge_retention: BaseEvaluatorConfig = BaseEvaluatorConfig()
+    session_expected_facts: BaseEvaluatorConfig = BaseEvaluatorConfig()
+    session_guidelines: BaseEvaluatorConfig = BaseEvaluatorConfig()
+    user_frustration: BaseEvaluatorConfig = BaseEvaluatorConfig()
+
+
 class HarnessConfig(BasePydanticModel):
     """Concurrency and timeout settings for the Phoenix evaluation run.
 
@@ -79,6 +108,9 @@ class PhoenixEvaluationConfig(BasePydanticModel):
 
     dataset_name: str
     judge_model_name: str
+    # The simulated user for the goal-based examples; required when the dataset holds any.
+    simulator: SimulatorConfig | None = None
+    session_evaluators: SessionEvaluatorsConfig = SessionEvaluatorsConfig()
     evaluators: EvaluatorsConfig
     harness: HarnessConfig = HarnessConfig()
 

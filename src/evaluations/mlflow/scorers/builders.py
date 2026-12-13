@@ -26,7 +26,7 @@ from mlflow.genai.scorers import (
 from mlflow.genai.utils.trace_utils import parse_outputs_to_str
 
 from evaluations.common.fields import get_field_list
-from evaluations.common.filtering import format_record_list, matches_any_pattern
+from evaluations.common.filtering import matches_any_pattern
 from evaluations.mlflow.configuration import MlflowEvaluationConfig
 from evaluations.mlflow.scorers.applicability import (
     always_applicable,
@@ -418,7 +418,9 @@ def _build_filtered_scorers_list(
 
     The filters are fnmatch glob patterns against the scorer names (the config keys), so a
     filtered run never constructs the skipped scorers' judge clients. ``label`` names the
-    scorer family in the filter messages (e.g. "scorer" or "session scorer").
+    scorer family in the filter messages (e.g. "scorer" or "session scorer"). A family the
+    filters do not match contributes no scorers; the caller validates the filters against all
+    families up front.
     """
     selected = [
         scorer_type
@@ -426,10 +428,7 @@ def _build_filtered_scorers_list(
         if not scorer_filters or matches_any_pattern(scorer_type.value, scorer_filters)
     ]
     if scorer_filters and not selected:
-        raise ValueError(
-            f"No {label} matches the scorer filter(s): {', '.join(scorer_filters)}. "
-            f"Available names: {format_record_list([scorer_type.value for scorer_type in scorer_types])}."
-        )
+        return []
     if len(selected) < len(scorer_types):
         logger.info(
             "%s filter(s) %s selected scorers: %s.",

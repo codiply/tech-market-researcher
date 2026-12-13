@@ -33,14 +33,14 @@ All access is through the Phoenix client / REST API only. Do not connect to or q
 
 A full run over all examples and evaluators is not always needed. When the scope is clear, restrict the run instead, so it finishes faster and the output stays focused:
 
-- **Debugging a specific evaluator** — e.g. the user is working on an evaluator or names one: run the eval with `--evaluator-filter <name>` (names are the keys under `evaluators:` in the evals config, `config/evaluations/phoenix/<name>.yaml`) so only that evaluator runs. Add `--example-filter` patterns to include only examples that exercise it, i.e. examples whose input/expected output satisfy its applicability gate — the dataset section of the fetch output shows each example's input and expected output. If you cannot tell which examples exercise it, do a full run first and look at which runs recorded no evaluation for it.
+- **Debugging a specific evaluator** — e.g. the user is working on an evaluator or names one: run the eval with `--evaluator-filter <name>` (names are the keys under `evaluators:` or `session_evaluators:` in the evals config, `config/evaluations/phoenix/<name>.yaml`) so only that evaluator runs. Add `--example-filter` patterns to include only examples that exercise it, i.e. examples whose input/expected output satisfy its applicability gate — the record-level evaluators apply to scripted examples and the session-level evaluators to goal-based examples; the dataset section of the fetch output shows each example's input and expected output. If you cannot tell which examples exercise it, do a full run first and look at which runs recorded no evaluation for it.
 - **Debugging a specific example** — the user points at one (or a few) examples: run with `--example-filter <id>` (repeatable; globs work). Do not add an evaluator filter: let all configured evaluators run; an evaluator that does not apply to that example records no evaluation, which is expected, not a failure.
 
 Suggest the targeted mode when the context makes it obviously useful: if the user mentions an evaluator they are working on, offer to run just that evaluator; if the user points at a failing example, offer to run just that example.
 
 ## Reading the output
 
-- Dataset examples are printed with their id in brackets (what `--example-filter` matches) and their shape (`conversation` or `single-turn`).
+- Dataset examples are printed with their id in brackets (what `--example-filter` matches) and their shape (`conversation`, `single-turn`, or `goal-based`). Goal-based examples are simulated conversations judged by the session-level evaluators only.
 
 ## Rules
 

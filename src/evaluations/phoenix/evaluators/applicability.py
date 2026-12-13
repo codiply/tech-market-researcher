@@ -3,7 +3,7 @@
 from collections.abc import Callable
 from typing import Any
 
-from evaluations.common.conversation import is_conversation_record
+from evaluations.common.conversation import is_conversation_record, is_goal_record
 from evaluations.common.fields import get_field
 
 # Evaluator applicability (the Phoenix mirror of the MLflow scorer applicability): a built-in
@@ -18,6 +18,46 @@ ApplicabilityFunction = Callable[..., bool]  # (input=..., output=..., expected=
 def always_applicable(**_kwargs: Any) -> bool:
     """Return True unconditionally: the evaluator has no applicability gate."""
     return True
+
+
+def has_output() -> ApplicabilityFunction:
+    """Return an applicability function that is true when the task run produced an output.
+
+    Failed task runs carry ``output=None``; judging a missing response would record a vacuous
+    failure, so evaluators gated this way log no evaluation for failed runs.
+    """
+
+    def applicable(output=None, **_kwargs: Any) -> bool:
+        return output is not None
+
+    return applicable
+
+
+def is_scripted_record() -> ApplicabilityFunction:
+    """Return an applicability function that is true for scripted examples only.
+
+    I.e. examples whose input holds the conversation in ``messages``; goal-based examples (an
+    input ``goal`` for a simulated user to pursue) are judged by the session-level evaluators
+    instead, so the record-level evaluators never fire on them.
+    """
+
+    def applicable(input=None, **_kwargs: Any) -> bool:  # pylint: disable=redefined-builtin
+        return not is_goal_record(input)
+
+    return applicable
+
+
+def is_goal_example() -> ApplicabilityFunction:
+    """Return an applicability function that is true for goal-based examples only.
+
+    I.e. examples whose input holds a ``goal`` for the simulated user to pursue rather than a
+    scripted ``messages`` conversation; only the session-level evaluators judge them.
+    """
+
+    def applicable(input=None, **_kwargs: Any) -> bool:  # pylint: disable=redefined-builtin
+        return is_goal_record(input)
+
+    return applicable
 
 
 def any_expected_field(*fields: str) -> ApplicabilityFunction:

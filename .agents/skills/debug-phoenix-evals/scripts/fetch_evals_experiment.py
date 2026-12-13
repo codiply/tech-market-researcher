@@ -65,7 +65,9 @@ def final_output(run) -> str:
 
 
 def example_shape(example: v1.DatasetExample) -> str:
-    """Return 'conversation' or 'single-turn' from the example's message roles."""
+    """Return 'goal-based', 'conversation' or 'single-turn' from the example's input."""
+    if "goal" in example["input"]:
+        return "goal-based"
     roles = [message.get("role") for message in example["input"].get("messages", []) if isinstance(message, dict)]
     return "conversation" if roles.count("user") > 1 or "assistant" in roles else "single-turn"
 
