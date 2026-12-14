@@ -75,6 +75,8 @@ supervisor:
   skill_bundles:
     - bundle_name: hacker_news
       version: v1
+    - bundle_name: site_glossary
+      version: v1
   capabilities:
     runtime_context_debugger:
       enabled: true

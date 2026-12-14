@@ -18,5 +18,8 @@ skill-bundles/
 
 A bundle can contain a single skill; the bundle+version is the unit the agent config selects.
 
+Naming: bundle names use underscores (e.g. `hacker_news`), while skill names must follow the
+Agent Skills spec and use hyphens (e.g. `resolve-website-aliases`).
+
 The enabled bundles are declared in the agent config as a list of items with `bundle_name` and
 `version`, each of which can be disabled with an `enabled` flag.
