@@ -114,6 +114,11 @@ class TechMarketResearcherAgent:
         metadata_filter: dict[str, Any] = {AGENT_CHECKPOINT_USER_ID_METADATA_KEY: context.user_id}
         async for checkpoint_tuple in self._agent.checkpointer.alist(None, filter=metadata_filter):
             thread_id = checkpoint_tuple.config["configurable"][AGENT_CHECKPOINT_THREAD_ID_KEY]
+            if not thread_id.startswith(prefix):
+                # Thread ids are always "{user_id}:{session_id}"; a checkpoint without the
+                # prefix is not a session of this user and would yield a bogus session id.
+                logger.debug("Skipping checkpoint with unexpected thread id format for user=%s", context.user_id)
+                continue
             session_id: SessionId = thread_id[len(prefix) :]
             created_at = datetime.fromisoformat(checkpoint_tuple.checkpoint["ts"])
             if created_at > last_activity.get(session_id, first_unseen):
