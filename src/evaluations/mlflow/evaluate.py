@@ -61,7 +61,7 @@ def _run_name() -> str:
 
 
 def _apply_harness_env(harness: HarnessConfig) -> None:
-    """Export MLflow evaluation-harness env vars (MLFLOW_GENAI_EVAL_*) from the config.
+    """Export MLflow evaluation-harness env vars from the config.
 
     Unset (None) values are left to the MLflow defaults.
     """
@@ -72,6 +72,9 @@ def _apply_harness_env(harness: HarnessConfig) -> None:
         "MLFLOW_GENAI_EVAL_SCORER_RATE_LIMIT": harness.scorer_rate_limit_per_second,
         "MLFLOW_GENAI_EVAL_MAX_RETRIES": harness.max_retries,
         "MLFLOW_GENAI_EVAL_LLM_TIMEOUT": harness.llm_timeout_seconds,
+        # The simulator runs conversations on its own thread pool, so the predict worker
+        # cap does not reach it; mirror it so goal-based conversations respect it too.
+        "MLFLOW_GENAI_SIMULATOR_MAX_WORKERS": harness.max_workers,
     }
     for name, value in values.items():
         if value is not None:

@@ -87,11 +87,12 @@ class ScorersConfig(BasePydanticModel):
 class HarnessConfig(BasePydanticModel):
     """Concurrency, rate-limit and timeout settings for the MLflow evaluation harness.
 
-    Values are applied as MLFLOW_GENAI_EVAL_* environment variables before the run
-    starts. ``None`` leaves the variable unset so the MLflow default applies.
+    Values are applied as MLflow environment variables before the run starts. ``None``
+    leaves the variable unset so the MLflow default applies.
     """
 
-    # Max concurrent agent (predict_fn) invocations.
+    # Max concurrent agent (predict_fn) invocations; also caps the conversation
+    # simulator's pool (MLFLOW_GENAI_SIMULATOR_MAX_WORKERS) for goal-based records.
     max_workers: int | None = None
     # Max concurrent scorers per record.
     max_scorer_workers: int | None = None
