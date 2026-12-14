@@ -5,7 +5,7 @@ import shutil
 import tempfile
 import threading
 import zipfile
-from datetime import datetime
+from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
 from typing import Any, Generic, Self, TypeVar
@@ -505,7 +505,7 @@ class ConfigLoader(Generic[ConfigT]):
             return
         archive_dir = self._params.archive_dir_path
         archive_dir.mkdir(parents=True, exist_ok=True)
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+        timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S_%fZ")
         archive_path = archive_dir / f"config_{config_name}_{timestamp}.zip"
         with zipfile.ZipFile(archive_path, "w", zipfile.ZIP_DEFLATED) as archive:
             for path in sorted(debug_dir.rglob("*")):
