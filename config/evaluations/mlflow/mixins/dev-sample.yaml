@@ -1,0 +1,5 @@
+# Runs the small developer-sample datasets (one record per dimension) instead of the full
+# benchmark. Overwrites the dataset list from the base config.
+dataset_names:
+  - benchmark-dev-sample
+  - benchmark-goals-dev-sample

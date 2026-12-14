@@ -97,6 +97,8 @@ Flags:
 
 Both extra-mixin flags are repeatable and applied in order, e.g. `uv run evals --x-mx-ev bedrock-nova-lite --x-mx-ag bedrock-nova-lite`.
 
+For a quick smoke test, pass the `dev-sample` mixin (`--x-mx-ev dev-sample`): it swaps the full benchmark for the small developer-sample datasets (one record per dimension) on either platform, so a run finishes fast and cheaply before a full evaluation.
+
 The evaluation suite doubles as the project's end-to-end tests: it exercises the agent's whole logic end to end, so it is the main quality check, and unit/integration tests are kept few. This is a demo, so exhaustive coverage is not the goal — unit tests would still have value, but they are not the focus.
 
 Running the evaluations is not free: every run makes LLM calls that cost money on cloud models, or time on slower local models, so the suite is run from time to time rather than on every change, which is enough to catch regressions.

@@ -189,6 +189,15 @@ case "$cmd" in
     ;;
   build)
     docker compose "${ENV_ARGS[@]}" -f "$COMPOSE_FILE" build "$@"
+    exit $?
+    ;;
+  pull)
+    # --policy missing: skip images that already exist locally. This avoids
+    # "pull access denied" errors for the locally built images (they exist
+    # in no registry) and avoids re-pulling the exact-pinned remote images.
+    # Bump a tag in docker-compose.yml to fetch a new version of one.
+    docker compose "${ENV_ARGS[@]}" -f "$COMPOSE_FILE" pull --policy missing "$@"
+    exit $?
     ;;
 esac
 

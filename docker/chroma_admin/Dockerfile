@@ -2,11 +2,7 @@
 # (https://github.com/flanker/chromadb-admin). The pre-built image on
 # Docker Hub (fengzhichao/chromadb-admin) is arm64-only, so build the app
 # from the pinned release tag with the upstream Dockerfile's base image.
-FROM node:20
-
-WORKDIR /app
-
-FROM node:20
+FROM node:20.20
 
 # Pinned to a specific commit: the latest release tag (0.0.2) uses the
 # deprecated Chroma v1 API, while this commit uses the chromadb 2.x JS client
