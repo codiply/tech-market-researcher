@@ -7,7 +7,7 @@ import logging
 import re
 from enum import Enum
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import Field, SecretStr, model_validator
 
@@ -354,6 +354,9 @@ class SubagentConfig(BasePydanticModel):
     tools: list[str] = Field(default_factory=list)
     # Model this subagent runs on. Omit to inherit the supervisor's model.
     model: ModelConfig | None = None
+    # JSON Schema for a structured result: the subagent's result reaches the supervisor as JSON
+    # conforming to it, instead of free text. Omit for the default free-text result.
+    response_format: dict[str, Any] | None = None
 
     @model_validator(mode="after")
     def _check_tools(self) -> "SubagentConfig":
@@ -366,6 +369,32 @@ class SubagentConfig(BasePydanticModel):
         if duplicates := find_duplicates(self.tools):
             msg = f"subagent '{self.name}' lists the same tool(s) more than once: {duplicates}"
             raise ConfigurationError(msg)
+        return self
+
+    @model_validator(mode="after")
+    def _check_response_format(self) -> "SubagentConfig":
+        if self.response_format is None:
+            return self
+        schema_type = self.response_format.get("type")
+        if schema_type is not None and schema_type != "object":
+            msg = f"subagent '{self.name}' response_format must describe an object schema, got type {schema_type!r}"
+            raise ConfigurationError(msg)
+        properties = self.response_format.get("properties")
+        if not isinstance(properties, dict) or not properties:
+            msg = f"subagent '{self.name}' response_format must define a non-empty 'properties' mapping"
+            raise ConfigurationError(msg)
+        for field_name, field_schema in properties.items():
+            if not isinstance(field_schema, dict):
+                msg = f"subagent '{self.name}' response_format property '{field_name}' must be a schema mapping"
+                raise ConfigurationError(msg)
+        required = self.response_format.get("required")
+        if required is not None:
+            if not isinstance(required, list) or not all(isinstance(item, str) for item in required):
+                msg = f"subagent '{self.name}' response_format 'required' must be a list of field names"
+                raise ConfigurationError(msg)
+            if unknown_fields := [item for item in required if item not in properties]:
+                msg = f"subagent '{self.name}' response_format 'required' lists undeclared field(s): {unknown_fields}"
+                raise ConfigurationError(msg)
         return self
 
 

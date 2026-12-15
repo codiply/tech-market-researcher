@@ -1,0 +1,21 @@
+- input:
+    messages:
+    - role: user
+      content: >-
+        Research the current state of post-quantum cryptography adoption: which
+        standards bodies have finalised migration algorithms, and what migration
+        timelines major companies and governments have announced. Dispatch the
+        research to the web-researcher subagent and present its findings. Cite your
+        sources.
+  guidelines:
+  - The response must be based on research performed by the web-researcher subagent
+    against the general web, not on prior knowledge of post-quantum cryptography.
+  - The findings must include a confidence assessment and the source URLs consulted,
+    reflecting the structured result the web-researcher returns.
+  - The response must cite the source URLs that were read.
+  expected_tool_calls:
+  - name: task
+    arguments:
+      subagent_type: web-researcher
+  tags:
+    capability_under_test: task

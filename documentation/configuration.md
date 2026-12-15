@@ -93,6 +93,30 @@ supervisor:
 
 A subagent can run on a model other than the supervisor's by setting `model` (a `name` and a `provider` key into `model_providers`); omitting it inherits the supervisor's model. This is useful for running extraction-heavy subagents on a cheaper or faster model while the supervisor stays on a stronger one.
 
-An example subagent ships in the config: the `subagent-it-jobs-watch-researcher` mixin in `config/agent/mixins/` appends an `it-jobs-watch-researcher` subagent, which researches UK IT job market trends on ITJobWatch (permanent and contract roles). It is enabled by default in the common agent config; other configs can add it to their `_mixins` list, or pass it at runtime with `--extra-mixin`.
+A subagent can return its result to the supervisor as structured JSON instead of free text by setting `response_format` to a JSON Schema for the result. The schema's fields, types, and descriptions guide the subagent, and the supervisor receives the result as JSON:
+
+```yaml
+      response_format:
+        type: object
+        properties:
+          summary:
+            type: string
+          confidence:
+            type: string
+            enum: [low, medium, high]
+          sources:
+            type: array
+            items: {type: string}
+        required: [summary, confidence, sources]
+```
+
+The schema must describe an object with non-empty `properties`, and `required` names must be declared properties; an invalid schema fails config loading. Omit the field for the default free-text result.
+
+Two example subagents ship in the config, as mixins in `config/agent/mixins/`:
+
+- `subagent-it-jobs-watch-researcher` appends an `it-jobs-watch-researcher` subagent, which researches UK IT job market trends on ITJobWatch (permanent and contract roles) and returns a free-text result.
+- `subagent-web-researcher` appends a `web-researcher` subagent, which researches open-ended questions on the general web and returns structured findings via `response_format`.
+
+They are enabled by default in the common agent config; other configs can add them to their `_mixins` list, or pass them at runtime with `--extra-mixin`.
 
 Tool names must exist in the capability toolset of the running config (check the tool-definitions debug dump), so a tool whose capability is disabled fails the agent build.

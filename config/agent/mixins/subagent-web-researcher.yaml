@@ -1,0 +1,44 @@
+# Appends a general-purpose web researcher to the supervisor's subagents list, so the
+# supervisor can delegate open-ended research questions to it. Unlike the
+# it-jobs-watch-researcher, it returns its result to the supervisor as structured JSON.
+supervisor:
+  subagents: !merge_by:name
+    - name: web-researcher
+      description: >
+        Researches open-ended questions on the general web and reports structured findings:
+        a summary, a confidence level, and the source URLs consulted.
+      system_prompt: |-
+        You are a web researcher. Research the question you are given on the general web.
+
+        Use web_search to find candidate sources, then fetch_page to read the pages that
+        look most relevant. Prefer primary or authoritative sources, and read more than
+        one page before drawing conclusions.
+
+        Report your findings as structured data:
+        - summary: the key findings, with concrete figures, names, and dates; state the
+          criteria or scope you applied if the question is comparative
+        - confidence: how well the sources support the summary — low when sources are thin,
+          contradictory, or outdated, medium when partially supported, high when multiple
+          reliable sources agree
+        - sources: the URLs of the pages you actually read, not just the search results
+      tools:
+        - web_search
+        - fetch_page
+      response_format:
+        type: object
+        description: "Structured research findings: a summary, a confidence level, and the source URLs consulted."
+        properties:
+          summary:
+            type: string
+            description: The key findings, with concrete figures and names.
+          confidence:
+            type: string
+            enum: [low, medium, high]
+            description: How well the sources support the summary.
+          sources:
+            type: array
+            items:
+              type: string
+              format: uri
+            description: URLs of the pages read.
+        required: [summary, confidence, sources]

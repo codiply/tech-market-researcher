@@ -157,6 +157,18 @@ def build_middleware_list(
     return middlewares
 
 
+def _subagent_response_format(subagent: SubagentConfig) -> dict[str, Any] | None:
+    """Return the langchain response_format spec for the subagent, or None for a free-text result."""
+    if subagent.response_format is None:
+        return None
+    response_format = dict(subagent.response_format)
+    # langchain derives the structured-output tool's description from the schema's
+    # top-level "description"; an empty one makes Bedrock reject the request, so default it.
+    if not response_format.get("description"):
+        response_format["description"] = f"Structured result of the {subagent.name} subagent."
+    return response_format
+
+
 def build_subagents(
     config: ApplicationConfig,
     subagent_configs: Sequence[SubagentConfig],
@@ -167,7 +179,9 @@ def build_subagents(
 
     Each subagent's configured tool names are resolved against the capability toolset, so an
     unknown or disabled tool name fails the agent build. A subagent that configures its own
-    model runs on it; otherwise it inherits the supervisor's model.
+    model runs on it; otherwise it inherits the supervisor's model. A subagent with a
+    `response_format` returns its result to the supervisor as JSON conforming to the schema,
+    instead of free text.
     """
     tools_by_name = {tool.name: tool for capability in capability_toolset.tools for tool in capability.tools}
     subagents: list[SubAgent] = []
@@ -187,20 +201,27 @@ def build_subagents(
             model_connection = config.get_model_connection_details(subagent.model)
             model = build_chat_model(model_connection)
             logging_model_label = model_connection.qualified_model_name
-        subagents.append(
-            {
-                "name": subagent.name,
-                "description": subagent.description,
-                "system_prompt": subagent.system_prompt,
-                "tools": tools,
-                "model": model,
-            }
-        )
+        spec: SubAgent = {
+            "name": subagent.name,
+            "description": subagent.description,
+            "system_prompt": subagent.system_prompt,
+            "tools": tools,
+            "model": model,
+        }
+        response_format = _subagent_response_format(subagent)
+        if response_format is not None:
+            spec["response_format"] = response_format
+        subagents.append(spec)
         logger.info(
-            "Configured subagent '%s' with model=%s and tools: %s",
+            "Configured subagent '%s' with model=%s, tools: %s, response format: %s",
             subagent.name,
             logging_model_label,
             [tool.name for tool in tools] or "none",
+            (
+                "structured: " + ", ".join(sorted(subagent.response_format["properties"]))
+                if subagent.response_format
+                else "free text"
+            ),
         )
     return subagents
 
