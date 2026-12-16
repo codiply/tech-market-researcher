@@ -269,7 +269,7 @@ wheels = [
 
 [[package]]
 name = "arize-phoenix"
-version = "22.0.1"
+version = "23.0.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aioitertools" },
@@ -287,6 +287,7 @@ dependencies = [
     { name = "email-validator" },
     { name = "fastapi" },
     { name = "fastmcp-slim", extra = ["client", "server"] },
+    { name = "google-genai" },
     { name = "graphql-core" },
     { name = "grpc-interceptor" },
     { name = "grpcio" },
@@ -310,7 +311,7 @@ dependencies = [
     { name = "psutil" },
     { name = "pyarrow" },
     { name = "pydantic" },
-    { name = "pydantic-ai-slim", extra = ["anthropic", "bedrock", "google", "mcp", "openai", "ui"] },
+    { name = "pydantic-ai-slim", extra = ["anthropic", "bedrock", "mcp", "openai", "ui"] },
     { name = "pydantic-monty" },
     { name = "pystache" },
     { name = "python-dateutil" },
@@ -326,14 +327,14 @@ dependencies = [
     { name = "uvicorn" },
     { name = "wrapt" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/09/2f/8c9edeb24586c9e5e5a8ae2efa4da0bcc1d72dfcfd9737c2ae1a6fa73449/arize_phoenix-22.0.1.tar.gz", hash = "sha256:817d3b38a6157d11fb1dea217ef4f81bcabb4899e3f7cfe377025a14c4fd9c5a", size = 7918484, upload-time = "2026-11-21T20:32:57.01Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/25/e2/86446e9fc922e9814b0a40e196df884418d4dc531af6928b4b6eb6412d4c/arize_phoenix-23.0.0.tar.gz", hash = "sha256:29df32c1d48078106fd3e60677edef58024ea6b9261e12efecd1e6d7b073fd3a", size = 8718982, upload-time = "2026-12-11T22:04:44.445Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/f2/50/65c7c0996e13583b0d7e1dc14d34f96f73e68f8d10c5a2ae0638091d7821/arize_phoenix-22.0.1-py3-none-any.whl", hash = "sha256:3c7d6ce18994fb40d8292088fc2435c1ee23344ef79ab640d611d0fb2e00f67c", size = 8280111, upload-time = "2026-11-21T20:32:54.265Z" },
+    { url = "https://files.pythonhosted.org/packages/bb/f4/c33f7cb326d1675feb2042109d005454ae367b13d2e9d685f52f62d1bbbf/arize_phoenix-23.0.0-py3-none-any.whl", hash = "sha256:4a378cec76368bad98ca2a6f0d976ab5395e3addf89d501a06307d05123e8447", size = 9149827, upload-time = "2026-12-11T22:04:41.388Z" },
 ]
 
 [[package]]
 name = "arize-phoenix-client"
-version = "3.7.0"
+version = "5.0.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "certifi" },
@@ -345,14 +346,14 @@ dependencies = [
     { name = "tqdm" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/2c/bb/2baef57a69187b85c00e57b0c439ad1836b634a36ff9dbe38ae3fe9bf43d/arize_phoenix_client-3.7.0.tar.gz", hash = "sha256:79e0e3f4351ff9a6fc30d05144adf9e17bb5ca07b7b0bbcb2a66dcf95d94f63b", size = 316341, upload-time = "2026-11-05T03:10:32.156Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/91/bd/696e1a59822abcced6e1f2e39cfab638a85e7dc3197cb1be29129dc3b11d/arize_phoenix_client-5.0.0.tar.gz", hash = "sha256:0ea3b4781e6344ad613bbefa9e173a1df4a6eaaff9457fbaf1ce0fbd248ada6d", size = 357548, upload-time = "2026-12-11T22:13:04.188Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/bb/61/7a011a51ef9b515fccbdb4e72326b0c1bdae009089ce24e25c14853de9bb/arize_phoenix_client-3.7.0-py3-none-any.whl", hash = "sha256:20a39e524a124ea48a61a6619f2997b938e9fe36996cf686ab2624aadbc3899b", size = 272051, upload-time = "2026-11-05T03:10:30.296Z" },
+    { url = "https://files.pythonhosted.org/packages/5e/b7/1d28c45c3c3cac699c5a1c68aced04af4d35c826b7383f54a0bb1599681f/arize_phoenix_client-5.0.0-py3-none-any.whl", hash = "sha256:dfb3f85ce4a504eb4e78d96a32c31668f3c8721a395c6eb2ec3799fe354221e0", size = 299051, upload-time = "2026-12-11T22:13:02.581Z" },
 ]
 
 [[package]]
 name = "arize-phoenix-evals"
-version = "3.9.5"
+version = "5.0.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "jsonpath-ng" },
@@ -365,9 +366,9 @@ dependencies = [
     { name = "tqdm" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/4c/b4/77fdcdfba9926f46371b1bc174fc1e4ef8cef33c870547fa25e55bb5376b/arize_phoenix_evals-3.9.5.tar.gz", hash = "sha256:2f3fc99ff999683403bf1f235d4fb72c3f2cac858078ae0f77a2caf8453768ef", size = 111264, upload-time = "2026-10-28T01:24:35.355Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/a7/f5/7408dff2d82426b0fd00e4790a9420c94e6018db277d613a5269c731a578/arize_phoenix_evals-5.0.0.tar.gz", hash = "sha256:4d5f980b57069a1396192469cae2441856a8ae28f758e8b146e8034f717e2697", size = 147414, upload-time = "2026-12-12T10:49:33.355Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/e6/ac/b15a39ffd5d9ddc68fee83431d9716f7ff399ec4ea0d67a9e785edebd5f0/arize_phoenix_evals-3.9.5-py3-none-any.whl", hash = "sha256:34cb1e54a017801a7d1b8b18f1d94ccb5498810a57d0db1d405cfd53a93911f4", size = 145610, upload-time = "2026-10-28T01:24:33.771Z" },
+    { url = "https://files.pythonhosted.org/packages/4c/44/1ea735b8b8e822dfe7ac82f3c7311644f46383d9567ea2dc1e53db71313b/arize_phoenix_evals-5.0.0-py3-none-any.whl", hash = "sha256:683143d1a2898aaf414e5da0e96b2191d231afeee34de1e27ab12b19c8d0f2b0", size = 187893, upload-time = "2026-12-12T10:49:31.954Z" },
 ]
 
 [[package]]
@@ -1422,35 +1423,36 @@ wheels = [
 
 [[package]]
 name = "fastmcp-slim"
-version = "4.1.6"
+version = "4.2.10"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "mcp-types" },
     { name = "platformdirs" },
-    { name = "pydantic", extra = ["email"] },
+    { name = "pydantic" },
     { name = "pydantic-settings" },
     { name = "python-dotenv" },
     { name = "rich" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/7c/fb/b74c65952db7d60809bbc655afe00a76c41961c44fec82d4d2b65c0745fd/fastmcp_slim-4.1.6.tar.gz", hash = "sha256:cd181b9b780161bbfdfc16ca6e417aaa8efd75d0a9ae961fdd20fa992d3d789f", size = 754959, upload-time = "2026-11-03T02:53:14.487Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/1a/04/603dd3060c002fbb5eb4a82aba64932397e40cda6f6dd9877adf35707a9c/fastmcp_slim-4.2.10.tar.gz", hash = "sha256:dc0513078d42a5f4382c827ea137fa72a7e437040d2233881a36be7c3e22d4cd", size = 872263, upload-time = "2026-12-15T17:59:39.025Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/0e/eb/708b5816058f72970f7ec79d3e6847ceda0f44ab38a7430cd9216ca25dd1/fastmcp_slim-4.1.6-py3-none-any.whl", hash = "sha256:d25691ae70a7f2b9d8197d6261bdd0f4b9ff33064087cd35c20539b0b48bb1ca", size = 937349, upload-time = "2026-11-03T02:53:12.882Z" },
+    { url = "https://files.pythonhosted.org/packages/ef/1b/79540a36ae7a96785e2dab0967fc3462abb9f58cf268b37c56fd16b8c57d/fastmcp_slim-4.2.10-py3-none-any.whl", hash = "sha256:9f766c00705f6922cd005a5d177439dc7957538ef4870457b9ca7b85b918b2d5", size = 1065980, upload-time = "2026-12-15T17:59:37.579Z" },
 ]
 
 [package.optional-dependencies]
 client = [
-    { name = "authlib" },
     { name = "beartype", marker = "python_full_version >= '3.15'" },
+    { name = "email-validator" },
     { name = "exceptiongroup" },
     { name = "httpx2" },
     { name = "mcp" },
     { name = "opentelemetry-api" },
+    { name = "packaging" },
     { name = "py-key-value-aio", extra = ["filetree", "memory"] },
+    { name = "pyyaml" },
     { name = "starlette" },
 ]
 server = [
-    { name = "authlib" },
     { name = "beartype", marker = "python_full_version >= '3.15'" },
     { name = "certifi" },
     { name = "cyclopts" },
@@ -1459,6 +1461,7 @@ server = [
     { name = "httpx2" },
     { name = "joserfc" },
     { name = "jsonref" },
+    { name = "jsonschema" },
     { name = "jsonschema-path" },
     { name = "mcp" },
     { name = "openapi-pydantic" },
@@ -1683,13 +1686,13 @@ requests = [
 
 [[package]]
 name = "google-genai"
-version = "2.34.0"
+version = "3.10.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyio" },
     { name = "distro" },
     { name = "google-auth", extra = ["requests"] },
-    { name = "httpx" },
+    { name = "httpx2" },
     { name = "pydantic" },
     { name = "requests" },
     { name = "sniffio" },
@@ -1697,9 +1700,9 @@ dependencies = [
     { name = "typing-extensions" },
     { name = "websockets" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/22/89/4621aee9cb183efa5b8a187f0e315c49fddcfb8cd7f238b4a3bf4946dcd0/google_genai-2.34.0.tar.gz", hash = "sha256:8e182cf3f73384167b96861cf0aef5102b5070f2db1ea11002879e913806ef37", size = 791853, upload-time = "2026-10-29T06:43:23.706Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/54/30/c138a5864b28812f39ee13b043d4f8a7d4dbae498c9bf2d4b28bebee957c/google_genai-3.10.0.tar.gz", hash = "sha256:fc9f1ca10b061012292d29bc94e5f7926c98d335421f0092aa8244702d210ca5", size = 927041, upload-time = "2026-12-15T20:30:34.352Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/2e/42/c24db865d9231b1c672ea26242a4dcf340e200bb1a9823dce4aa9c4c07a4/google_genai-2.34.0-py3-none-any.whl", hash = "sha256:a4cb02aebc4c357f863d2938132f0e3f7967fc5e00b8a4078673f68aad340665", size = 1258155, upload-time = "2026-10-29T06:43:21.121Z" },
+    { url = "https://files.pythonhosted.org/packages/68/0b/64b50b9c89283c9583560af9800703bc68e5595466bd5982fcf30a5e5128/google_genai-3.10.0-py3-none-any.whl", hash = "sha256:f5666bce8ad11c4e0aa55de62a1d5a5f6d0e17d0d6cf6421bf42ee71eea67b31", size = 1539651, upload-time = "2026-12-15T20:30:32.574Z" },
 ]
 
 [[package]]
@@ -4347,11 +4350,6 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/8a/8c/824a686c4ba815ddb0722f9e66272088bccd4e1ae1d2f7015375e4a4fc7f/pydantic-2.14.4-py3-none-any.whl", hash = "sha256:653a2ad9f6d8858529c77c72717d0ea991d6c6837fe683246b2f4b2bbfc3fadc", size = 494865, upload-time = "2026-11-19T12:57:37.688Z" },
 ]
 
-[package.optional-dependencies]
-email = [
-    { name = "email-validator" },
-]
-
 [[package]]
 name = "pydantic-ai-slim"
 version = "2.71.0"
@@ -4377,9 +4375,6 @@ anthropic = [
 ]
 bedrock = [
     { name = "boto3" },
-]
-google = [
-    { name = "google-genai" },
 ]
 mcp = [
     { name = "fastmcp-slim", extra = ["client"] },
@@ -5431,7 +5426,7 @@ requires-dist = [
     { name = "aiohttp", specifier = "~=3.14.5" },
     { name = "aiohttp-jinja2", specifier = "~=1.6.0" },
     { name = "arize-otel", specifier = "~=0.14.1" },
-    { name = "arize-phoenix", specifier = "~=22.0.1" },
+    { name = "arize-phoenix", specifier = "~=23.0.0" },
     { name = "beautifulsoup4", specifier = "~=4.15.0" },
     { name = "boto3", specifier = "~=1.44.9" },
     { name = "chromadb", specifier = "~=1.5.9" },
@@ -5694,11 +5689,11 @@ wheels = [
 
 [[package]]
 name = "uncalled-for"
-version = "0.6.0"
+version = "0.7.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/58/49/423c660a9b548ebe875562c4f47d3dcbc5807377e19eced0596b05894ca9/uncalled_for-0.6.0.tar.gz", hash = "sha256:5872701bf3b4eb0698930f87126d339d56a904c53f052eb0eadad64439fa9b11", size = 68911, upload-time = "2026-11-05T23:47:08.578Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/de/e9/59de6d87b41bf76f2a9ce5cd750bfd977312f2a831b78b142ef95f431487/uncalled_for-0.7.0.tar.gz", hash = "sha256:4ab3b32a9467a947597ca1435636b1238e658b6c7a61639e1a2c11f9b3130070", size = 61618, upload-time = "2026-12-13T15:42:04.98Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/a6/a7/d819bc9c5ea3d0ccbedc9999e36efebe9dbae61b024f494afc423483909a/uncalled_for-0.6.0-py3-none-any.whl", hash = "sha256:5c6932836965b0e6b0a80f9962388922f3bb235431d8f5d3fedc2ad07b581189", size = 16734, upload-time = "2026-11-05T23:47:07.177Z" },
+    { url = "https://files.pythonhosted.org/packages/87/72/12d38c126874d030323bb747946348e0d6252ddc3155ee8c82ae9b61fc57/uncalled_for-0.7.0-py3-none-any.whl", hash = "sha256:9fd20178d7b485c753b2ea72387e10c23256feefd852ac7e6474d53bd01d718d", size = 23224, upload-time = "2026-12-13T15:42:03.886Z" },
 ]
 
 [[package]]
