@@ -4,13 +4,17 @@ per-record scorer matrix, so an agent can identify issues with the evaluation
 dataset or the scorers (configuration or implementation).
 
 Usage:
-    fetch_evals_run.py [run_id_or_name]
+    fetch_evals_run.py [--full] [run_id_or_name]
+
+``--full`` prints responses, rationales and record fields in full instead of
+truncated, for verdicts that hinge on the complete text.
 
 With no argument, the most recent finished run whose name starts with the
 evaluation run prefix (``evals-``) is fetched. The argument may be a full run ID
 or a run name (exact match, then prefix match).
 """
 
+import argparse
 import json
 import os
 import sys
@@ -30,6 +34,13 @@ mlflow.set_tracking_uri(TRACKING_URI)
 RUN_NAME_PREFIX = "evals-"
 RATIONALE_MAX = 300
 RESPONSE_MAX = 500
+# ``--full`` turns this off so every printed field shows its complete text.
+TRUNCATE = True
+
+
+def clip(text: str, limit: int) -> str:
+    """Return ``text`` truncated to ``limit``, or the whole text when truncation is off."""
+    return text if not TRUNCATE else text[:limit]
 
 
 def make_client() -> mlflow.MlflowClient:
@@ -76,7 +87,7 @@ def final_response(trace) -> str:
         content = last["content"]
         if isinstance(content, list):
             content = " ".join(b.get("text", "") for b in content if isinstance(b, dict))
-        return str(content)[:RESPONSE_MAX]
+        return clip(str(content), RESPONSE_MAX)
     except json.JSONDecodeError, IndexError, KeyError, TypeError:
         return "<unavailable>"
 
@@ -103,9 +114,9 @@ def print_dataset_records(client: mlflow.MlflowClient, experiment_id: str) -> No
         print(f"\nDataset '{dataset.name}' ({len(data.records)} records):")
         for i, record in enumerate(data.records):
             unique_id = (record.tags or {}).get("unique_id", "(none)")
-            inputs_preview = json.dumps(record.inputs, default=str)[:300]
+            inputs_preview = clip(json.dumps(record.inputs, default=str), 300)
             print(f"  record {i} [{unique_id}] ({record_shape(record)}): inputs={inputs_preview}")
-            print(f"            expectations={json.dumps(record.expectations, default=str)[:300]}")
+            print(f"            expectations={clip(json.dumps(record.expectations, default=str), 300)}")
 
 
 def is_standalone_llm_trace(trace) -> bool:
@@ -132,7 +143,7 @@ def print_trace(index: int, trace) -> None:
     """Print one trace with its span types, final response, and scorer assessments."""
     preview = trace.info.to_dict().get("request_preview")
     span_types = sorted({s.attributes.get("mlflow.spanType") for s in trace.search_spans()})
-    print(f"\nTRACE {index}: {str(preview)[:100]}")
+    print(f"\nTRACE {index}: {clip(str(preview), 100)}")
     print(f"  span types: {span_types}")
     print(f"  final response: {final_response(trace)}")
 
@@ -142,7 +153,7 @@ def print_assessments(trace, summary: dict[str, dict[str, int]], errors: dict[st
     for assessment in sorted(trace.search_assessments(), key=lambda a: a.name):
         name = assessment.name
         if type(assessment).__name__ == "Expectation":
-            print(f"  expectation {name}: {str(assessment.value)[:200]}")
+            print(f"  expectation {name}: {clip(str(assessment.value), 200)}")
             continue
         value = assessment.value
         error = assessment.error_message
@@ -151,34 +162,65 @@ def print_assessments(trace, summary: dict[str, dict[str, int]], errors: dict[st
         summary[name][bucket] += 1
         line = f"  {name}: {value if not error else 'ERROR'}"
         if error:
-            line += f" :: {error[:160]}"
-            errors.setdefault(name, {}).setdefault(error[:200], 0)
-            errors[name][error[:200]] += 1
+            line += f" :: {clip(error, 160)}"
+            errors.setdefault(name, {}).setdefault(clip(error, 200), 0)
+            errors[name][clip(error, 200)] += 1
         elif value == "no" and assessment.rationale:
-            line += f" :: {assessment.rationale[:RATIONALE_MAX]}"
+            line += f" :: {clip(assessment.rationale, RATIONALE_MAX)}"
         print(line)
 
 
-def print_summary(summary: dict[str, dict[str, int]], errors: dict[str, dict[str, int]], n_traces: int) -> None:
+def print_summary(
+    scorer_summary: dict[str, dict[str, int]], scorer_errors: dict[str, dict[str, int]], n_traces: int
+) -> None:
     """Print the scorer outcome summary, flagging scorers that failed on every record."""
     print("\nSCORER SUMMARY (across all records; error=failed invocation)")
-    for name in sorted(summary):
-        counts = ", ".join(f"{k}={v}" for k, v in sorted(summary[name].items()))
+    for name in sorted(scorer_summary):
+        counts = ", ".join(f"{k}={v}" for k, v in sorted(scorer_summary[name].items()))
         print(f"  {name}: {counts}")
-    failed = {n: s for n, s in summary.items() if s.get("error", 0) == n_traces}
+    failed = {n: s for n, s in scorer_summary.items() if s.get("error", 0) == n_traces}
     if failed:
         print("\nScorers that failed on EVERY record (no metric is logged for these):")
-        for name, errs in errors.items():
+        for name, errs in scorer_errors.items():
             if name in failed:
                 for msg, count in sorted(errs.items(), key=lambda x: -x[1]):
                     print(f"  {name}: [{count}x] {msg}")
 
 
+def _parse_args() -> argparse.Namespace:
+    """Parse the command line."""
+    parser = argparse.ArgumentParser(
+        prog="fetch_evals_run.py",
+        description=(
+            "Fetch an MLflow evaluation run's data: metrics, dataset records, and the "
+            "per-record scorer matrix, so an agent can identify issues with the evaluation "
+            "dataset or the scorers (configuration or implementation)."
+        ),
+    )
+    parser.add_argument(
+        "run_id_or_name",
+        nargs="?",
+        help=(
+            "full run ID or run name (exact match, then prefix match); defaults to the most "
+            "recent finished run whose name starts with 'evals-'"
+        ),
+    )
+    parser.add_argument(
+        "--full",
+        action="store_true",
+        help="print responses, rationales and record fields in full instead of truncated",
+    )
+    return parser.parse_args()
+
+
 def main() -> None:
     """Fetch and print the evaluation run's data, then exit."""
-    arg = sys.argv[1] if len(sys.argv) > 1 else None
-    client = make_client()
-    run = find_run(client, arg)
+    global TRUNCATE  # pylint: disable=global-statement
+    parsed_args = _parse_args()
+    if parsed_args.full:
+        TRUNCATE = False
+    mlflow_client = make_client()
+    run = find_run(mlflow_client, parsed_args.run_id_or_name)
     run_id = run.info.run_id
     experiment_id = run.info.experiment_id
 
@@ -188,9 +230,11 @@ def main() -> None:
     for key, value in run.data.metrics.items():
         print(f"  {key} = {value}")
 
-    print_dataset_records(client, experiment_id)
+    print_dataset_records(mlflow_client, experiment_id)
 
-    traces = [t for t in client.search_traces(locations=[experiment_id], max_results=500) if run_id_of(t) == run_id]
+    traces = [
+        t for t in mlflow_client.search_traces(locations=[experiment_id], max_results=500) if run_id_of(t) == run_id
+    ]
     run_traces = [trace for trace in traces if not is_standalone_llm_trace(trace)]
     standalone = len(traces) - len(run_traces)
     header = f"\nTRACES ({len(run_traces)} record runs"

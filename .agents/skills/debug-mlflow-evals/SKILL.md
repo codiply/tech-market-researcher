@@ -22,6 +22,7 @@ Inspect an MLflow evaluation run and find issues with the **evaluation dataset**
    ```
 
    - Pass the run id/name the user gave; with no argument the script fetches the most recent finished run whose name starts with `evals-` — which is the run created in step 1.
+   - Add `--full` when a verdict hinges on the complete text (a response, rationale, or record field): it prints those fields untruncated instead of the default previews, so a passing or failing judgment can be checked against the exact wording.
    - The output contains the run's metrics, the dataset's records (inputs + expectations), the per-record scorer assessments (with error messages and rationales for failing "no" verdicts), and a summary of scorer outcomes across all records, flagging scorers that failed on every record (those log no metric at all).
 3. Read the full output and analyze it with your judgment. You are looking for problems in the evaluation itself — in the dataset/records or in the scorers — while assuming the agent is fixed. Cross-check the pieces against each other: the dataset records, the per-record assessments, the rationales, and the run-level metrics, and use your own judgment to decide what is wrong and why.
 4. Report your findings to the user: a list of issues, each with evidence from the output (record indices, error messages, metric values) and which part of the evaluation it affects (dataset or scorers). If nothing is wrong, say so, noting anything suspicious you could not conclusively attribute.
