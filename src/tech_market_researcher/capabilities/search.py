@@ -6,7 +6,10 @@ results (title, URL, snippet). Fetching full page content is a separate capabili
 (see capabilities/webpage.py)."""
 
 import logging
+import threading
+import time
 from collections.abc import Callable
+from functools import partial
 from typing import Annotated, Literal
 
 import httpx
@@ -27,6 +30,27 @@ SEARXNG_TIMEOUT_SECONDS = 60.0
 logger = logging.getLogger(__name__)
 
 
+class _SearxngRequestThrottle:  # pylint: disable=too-few-public-methods
+    """Blocks callers until the next SearXNG query is allowed, spacing requests across threads."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        # -inf so the first request never waits, regardless of the clock's origin.
+        self._last_request_monotonic = float("-inf")
+
+    def wait(self, min_request_interval_seconds: float) -> None:
+        """Block until a request is allowed, then record the request time."""
+        with self._lock:
+            wait_seconds = min_request_interval_seconds - (time.monotonic() - self._last_request_monotonic)
+            if wait_seconds > 0:
+                logger.info("Throttling SearXNG request (waiting %.2f s)", wait_seconds)
+                time.sleep(wait_seconds)
+            self._last_request_monotonic = time.monotonic()
+
+
+_searxng_request_throttle = _SearxngRequestThrottle()
+
+
 def _get_tavily_client() -> TavilyClient:
     """Lazily build the Tavily client so import does not require the API key."""
     return TavilyClient(api_key=get_required_environment_variable("TAVILY_API_KEY"))
@@ -42,10 +66,16 @@ def _fetch_tavily(query: str, max_results: int, topic: str) -> list[dict]:
     return search_results.get("results", [])
 
 
-def _fetch_searxng(query: str, max_results: int, _topic: str) -> list[dict]:
+def _fetch_searxng(
+    query: str,
+    max_results: int,
+    _topic: str,
+    min_request_interval_seconds: float,
+) -> list[dict]:
     """Fetch raw search results from the local SearXNG metasearch instance.
 
     _topic is not supported by SearXNG; it is accepted only for a uniform provider API."""
+    _searxng_request_throttle.wait(min_request_interval_seconds)
     response = httpx.get(
         f"{SEARXNG_URL}/search",
         params={"q": query, "format": "json"},
@@ -79,7 +109,10 @@ def get_search_tool(search: SearchToolConfig) -> BaseTool:
     """Return the web_search tool backed by the configured provider (validated by the config model)."""
     fetch: Callable[[str, int, str], list[dict]]
     if search.provider is SearchProvider.SEARXNG:
-        fetch = _fetch_searxng
+        fetch = partial(
+            _fetch_searxng,
+            min_request_interval_seconds=search.searxng_min_request_interval_seconds,
+        )
     elif search.provider is SearchProvider.TAVILY:
         fetch = _fetch_tavily
     else:

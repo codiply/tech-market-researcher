@@ -155,6 +155,10 @@ class SearchToolConfig(ToolCapabilityConfig):
     """Search tool settings. Omit the section (or set enabled: false) to disable."""
 
     provider: SearchProvider = SearchProvider.SEARXNG
+    # Minimum spacing in seconds between SearXNG queries across all agents and subagents.
+    # Bursts of metasearch queries trip upstream engine rate limits (HTTP 429), and
+    # SearXNG then suspends the affected engines, breaking later searches.
+    searxng_min_request_interval_seconds: float = Field(default=1.0, ge=0)
 
 
 class FetchPageConfig(ToolCapabilityConfig):

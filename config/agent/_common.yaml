@@ -92,6 +92,9 @@ supervisor:
       enabled: true
       include_in_interpreter: true
       provider: searxng
+      # Minimum spacing in seconds between SearXNG queries; throttles the request
+      # rate so bursts do not trip upstream engine rate limits.
+      searxng_min_request_interval_seconds: 1.0
     todo_list:
       enabled: true
       include_in_interpreter: true

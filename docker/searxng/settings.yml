@@ -30,6 +30,18 @@ search:
   formats:
     - html
     - json
+  # Shorten suspension (ban) after engine errors: a 429 or CAPTCHA on one query
+  # must not lock the engine out for long (defaults at the pinned version, in
+  # seconds: 180 for too-many-requests/access-denied, 3600 for CAPTCHA, up to
+  # 15 days for Cloudflare CAPTCHAs). The agent-side throttle in
+  # capabilities/search.py keeps the request rate low so bans stay rare and short.
+  suspended_times:
+    SearxEngineAccessDenied: 60
+    SearxEngineCaptcha: 60
+    SearxEngineTooManyRequests: 60
+    cf_SearxEngineCaptcha: 60
+    cf_SearxEngineAccessDenied: 60
+    recaptcha_SearxEngineCaptcha: 60
   # Pin defaults that would otherwise come from browser cookies.
   defaults:
     language: en
