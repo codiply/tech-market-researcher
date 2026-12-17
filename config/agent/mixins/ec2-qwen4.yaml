@@ -1,0 +1,4 @@
+supervisor:
+  model:
+    provider: mlflow_gateway
+    name: ec2.Qwen4-35B-A3B-NVFP4

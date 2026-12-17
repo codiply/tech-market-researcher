@@ -1,0 +1,6 @@
+judge_model_name: ec2.Qwen4-35B-A3B-NVFP4
+simulator:
+  user_model_name: ec2.Qwen4-35B-A3B-NVFP4
+harness:
+  max_concurrent: 10
+  task_timeout_seconds: 600

@@ -18,6 +18,7 @@ Models on the local [OMLX](https://omlx.ai/) server are identified by the reposi
 | `ec2.Qwen3-4B` | `Qwen/Qwen3-4B` | [Qwen/Qwen3-4B](https://huggingface.co/Qwen/Qwen3-4B) on the [EC2 inference server](#ec2-inference-server-models) |
 | `ec2.Qwen3.8-27B-FP8` | `Qwen/Qwen3.8-27B-FP8` | Official [Qwen FP8](https://huggingface.co/Qwen/Qwen3.8-27B-FP8) checkpoint on the [EC2 inference server](#ec2-inference-server-models) |
 | `ec2.Qwen3.8-27B-NVFP4-QAD` | `nvidia/Qwen3.8-27B-NVFP4-QAD` | NVIDIA [NVFP4](https://huggingface.co/nvidia/Qwen3.8-27B-NVFP4-QAD) (Model Optimizer) checkpoint on the [EC2 inference server](#ec2-inference-server-models) |
+| `ec2.Qwen4-35B-A3B-NVFP4` | `RadixArk/Qwen4-35B-A3B-NVFP4` | [RadixArk](https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4) NVFP4 checkpoint on the [EC2 inference server](#ec2-inference-server-models) |
 
 ## Embedding models
 
@@ -30,14 +31,14 @@ Models on the local [OMLX](https://omlx.ai/) server are identified by the reposi
 
 The following models are served by [vLLM](https://docs.vllm.ai/) on the [EC2 inference server](../assets/infrastructure/cloudformation/inference-server/README.md), reachable over the tailnet. They can be reached two ways:
 
-- **Directly**, by setting the agent's model provider to `ec2_inference` (e.g. through one of the `ec2-inference-*` mixins); the base URL comes from `EC2_INFERENCE_BASE_URL`.
-- **Through the MLflow AI Gateway**, under the `ec2.`-prefixed endpoint names in the table above (also usable as the evals' judge model through the `ec2-inference-*` eval mixins).
+- **Directly**, by setting the agent's model provider to `ec2_inference` (e.g. through one of the `ec2-qwen*` mixins); the base URL comes from `EC2_INFERENCE_BASE_URL`.
+- **Through the MLflow AI Gateway**, under the `ec2.`-prefixed endpoint names in the table above (also usable as the evals' judge model through the `ec2-qwen*` eval mixins).
 
 | Model id | Notes |
 | --- | --- |
 | `Qwen/Qwen3-4B` | Small model, for g4dn (T4) instances |
 | `Qwen/Qwen3.8-27B-FP8` | Official [Qwen FP8](https://huggingface.co/Qwen) checkpoint |
 | `nvidia/Qwen3.8-27B-NVFP4-QAD` | NVIDIA [NVFP4](https://huggingface.co/nvidia/Qwen3.8-27B-NVFP4-QAD) (Model Optimizer) checkpoint, served with `--quantization modelopt` |
-| `RadixArk/Qwen4-35B-A3B-NVFP4` | [RadixArk](https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4) NVFP4 (Model Optimizer) checkpoint, served with `--quantization modelopt`; reached directly only (no gateway endpoint) |
+| `RadixArk/Qwen4-35B-A3B-NVFP4` | [RadixArk](https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4) NVFP4 (Model Optimizer) checkpoint, served with `--quantization modelopt` |
 
 The model id is the Hugging Face checkpoint name passed to `vllm serve` (the serve scripts do not set a custom `--served-model-name`). The gateway connection needs no API key, so the evals and the direct provider share the same `EC2_INFERENCE_BASE_URL` env var.

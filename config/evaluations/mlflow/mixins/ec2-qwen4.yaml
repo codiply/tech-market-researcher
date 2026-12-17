@@ -1,0 +1,7 @@
+judge_model_name: ec2.Qwen4-35B-A3B-NVFP4
+simulator:
+  user_model_name: ec2.Qwen4-35B-A3B-NVFP4
+harness:
+  max_workers: 3
+  max_scorer_workers: 10
+  max_retries: 3

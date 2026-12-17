@@ -44,6 +44,9 @@ mlflow:
     - name: ec2.Qwen3.8-27B-NVFP4-QAD
       model_name: nvidia/Qwen3.8-27B-NVFP4-QAD
       api_key_name: ec2-inference-server
+    - name: ec2.Qwen4-35B-A3B-NVFP4
+      model_name: RadixArk/Qwen4-35B-A3B-NVFP4
+      api_key_name: ec2-inference-server
     # Embedding models
     - name: omlx.embeddinggemma-2-4bit
       model_name: embeddinggemma-2-4bit
