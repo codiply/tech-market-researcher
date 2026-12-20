@@ -26,6 +26,25 @@ model_providers:
 
 Only embeddings models support the ``bedrock_aws_credentials`` kind (e.g. `amazon.titan-embed-text-v2:0` as the default `indexing.default_embeddings_model`); chat models on a Bedrock provider fail at startup with a configuration error. Chat access to Bedrock-hosted models goes through the MLflow Gateway via an openai-compatible provider instead.
 
+## Model context window
+
+Long research sessions are kept inside the model's context window by the context-engineering middleware that `create_deep_agent` installs by default: large tool results and evicted conversation history are offloaded to files in the agent's filesystem backend, and older history is summarized as the conversation approaches the window.
+
+Two settings control how much context a model may use:
+
+- `max_input_tokens` (per model): the context window the model is served with. The serving stack decides this (e.g. vLLM's `--max-model-len`) and the gateway does not report it at runtime, so each model setting pins it from the serving harness's model catalog. Models that omit it fall back to a conservative default. Set it on the supervisor's `model` or a subagent's `model`.
+- `models.max_input_tokens_cap` (global): a ceiling on the effective window. Conversations degrade as they grow, so a model served with a larger window is capped to this; smaller windows pass through untouched.
+
+```yaml
+supervisor:
+  model:
+    provider: mlflow_gateway
+    name: omlx.Qwen4-35B-A3B-oQ4h-mtp
+    max_input_tokens: 225280
+```
+
+Because mixins merge into `_common.yaml`, a model-switching mixin that omits `max_input_tokens` inherits the default model's window, so every mixin that changes the model pins its own.
+
 ## Sandbox backend (Kubernetes)
 
 By default, the agent's filesystem tools are backed by an on-disk directory. Selecting the sandbox backend in the agent config instead runs the agent's file operations — and shell commands, which only the sandbox backend exposes — inside a Kubernetes pod:

@@ -2,3 +2,4 @@ supervisor:
   model:
     provider: mlflow_gateway
     name: ec2.Qwen3-4B
+    max_input_tokens: 24576

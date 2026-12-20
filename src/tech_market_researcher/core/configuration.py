@@ -102,6 +102,11 @@ class ModelConfig(BasePydanticModel):
 
     name: str
     provider: str
+    # The context window the serving stack allows for this model, per the serving
+    # harness's model catalog; goes into the chat model's profile so deepagents'
+    # summarization middleware triggers proportionally to it. Defaults to a
+    # conservative 128K for models whose served window is unknown.
+    max_input_tokens: int = Field(default=131072, ge=1)
 
 
 class ModelConnectionDetails(BasePydanticModel):
@@ -112,6 +117,7 @@ class ModelConnectionDetails(BasePydanticModel):
     kind: Literal["openai_compatible", "bedrock_aws_credentials"] = MODEL_PROVIDER_KIND_OPENAI_COMPATIBLE
     base_url: str | None = None
     region_name: str | None = None
+    max_input_tokens: int
     api_key: SecretStr
 
     @model_validator(mode="after")
@@ -609,17 +615,22 @@ class LoggingConfig(BasePydanticModel):
 
 
 def resolve_model_connection_details(
-    model_providers: dict[str, ModelProviderConfig], model: ModelConfig
+    model_providers: dict[str, ModelProviderConfig], model: ModelConfig, max_input_tokens_cap: int
 ) -> ModelConnectionDetails:
-    """Resolve a model's provider into its full connection details."""
+    """Resolve a model's provider into its full connection details.
+
+    The effective window is the model's `max_input_tokens` capped at `max_input_tokens_cap`.
+    """
     provider = model_providers.get(model.provider)
     if provider is None:
         available = ", ".join(sorted(model_providers))
         raise ConfigurationError(f"Unknown model provider '{model.provider}'. Available: {available}.")
+    max_input_tokens = min(model.max_input_tokens, max_input_tokens_cap)
     if provider.kind == MODEL_PROVIDER_KIND_OPENAI_COMPATIBLE:
         return ModelConnectionDetails(
             model_name=model.name,
             provider=model.provider,
+            max_input_tokens=max_input_tokens,
             base_url=provider.resolved_base_url,
             api_key=provider.api_key,
         )
@@ -627,9 +638,18 @@ def resolve_model_connection_details(
         model_name=model.name,
         provider=model.provider,
         kind=MODEL_PROVIDER_KIND_BEDROCK_AWS_CREDENTIALS,
+        max_input_tokens=max_input_tokens,
         region_name=provider.resolved_region_name,
         api_key=provider.api_key,
     )
+
+
+class ModelsConfig(BasePydanticModel):
+    """Global model settings."""
+
+    # Global ceiling on the effective context window: conversations degrade as they grow,
+    # so a model served with a larger window is capped to this. Twice the per-model default.
+    max_input_tokens_cap: int = Field(default=262144, ge=1)
 
 
 class ApplicationConfig(BasePydanticModel):
@@ -638,6 +658,7 @@ class ApplicationConfig(BasePydanticModel):
     environment: str
     model_providers: dict[str, ModelProviderConfig]
     supervisor: SupervisorConfig
+    models: ModelsConfig = Field(default_factory=ModelsConfig)
     indexing: IndexingConfig = Field(default_factory=IndexingConfig)
     observability: ObservabilityConfig = Field(default_factory=ObservabilityConfig)
     logging: LoggingConfig = Field(default_factory=LoggingConfig)
@@ -645,7 +666,7 @@ class ApplicationConfig(BasePydanticModel):
 
     def get_model_connection_details(self, model: ModelConfig) -> ModelConnectionDetails:
         """Resolve a model's provider into its full connection details."""
-        return resolve_model_connection_details(self.model_providers, model)
+        return resolve_model_connection_details(self.model_providers, model, self.models.max_input_tokens_cap)
 
 
 # pylint: disable=duplicate-code  # Same lazy-loader pattern as the other configuration.py files.

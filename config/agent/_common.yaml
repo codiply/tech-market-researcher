@@ -12,6 +12,10 @@ model_providers:
   bedrock_aws_credentials:
     kind: bedrock_aws_credentials
     region_name: eu-west-1
+models:
+  # Global ceiling on the effective context window: conversations degrade as they grow, so a
+  # model served with a larger window is capped to this (twice the 128K per-model default).
+  max_input_tokens_cap: 262144
 supervisor:
   system_prompt: |-
     You are a Tech Market Researcher.
@@ -25,6 +29,9 @@ supervisor:
   model:
     provider: mlflow_gateway
     name: omlx.Qwen4-35B-A3B-oQ4h-mtp
+    # Served context window from the serving harness's model catalog; keeps deepagents'
+    # summarization trigger proportional to it. Mixins that switch the model pin their own.
+    max_input_tokens: 225280
   backend:
     kind: sandbox
     sandbox:

@@ -1,3 +1,4 @@
 supervisor:
   model:
     name: bedrock.eu.amazon.nova-pro-v1
+    max_input_tokens: 300000

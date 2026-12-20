@@ -2,3 +2,4 @@ supervisor:
   model:
     provider: omlx
     name: Inkling-2-Mini-oQ4e-mtp
+    max_input_tokens: 524288
