@@ -8,7 +8,7 @@ import uuid
 from collections.abc import Sequence
 from datetime import datetime, timedelta, timezone
 
-from deepagents.backends import BackendProtocol, FilesystemBackend
+from deepagents.backends import BackendProtocol, CompositeBackend, FilesystemBackend
 from deepagents.backends.protocol import ExecuteResponse, FileUploadResponse
 from langchain_kubernetes import KubernetesProvider, KubernetesProviderConfig, KubernetesSandbox
 from langchain_kubernetes.backends.raw import RawK8sBackend
@@ -50,6 +50,10 @@ def delete_backend_path(backend: BackendProtocol, path: str) -> None:
 # addresses it: remove this workaround (K8sSandbox, _disable_buggy_kubernetes_upload, this set).
 _K8S_BUGGY_UPLOAD_VERSIONS = {"0.4.0"}
 
+# The shell command line is passed as a single exec argument, capped at 128 KB
+# (MAX_ARG_STRLEN), so each chunk stays well under it.
+_UPLOAD_CHUNK_CHARS = 65536
+
 
 class K8sSandbox(KubernetesSandbox):
     """KubernetesSandbox with a working upload path on versions where the native one is broken.
@@ -70,17 +74,28 @@ class K8sSandbox(KubernetesSandbox):
     def _upload_file_via_execute(self, path: str, content: bytes) -> FileUploadResponse:
         payload = base64.b64encode(content).decode("ascii")
         temp_path = f"{path}.b64"
+        first = True
+        # max(..., 1) so an empty payload still creates the temp file.
+        for start in range(0, max(len(payload), 1), _UPLOAD_CHUNK_CHARS):
+            chunk = payload[start : start + _UPLOAD_CHUNK_CHARS]
+            command = f"printf '%s' {shlex.quote(chunk)} "
+            command += f"> {shlex.quote(temp_path)}" if first else f">> {shlex.quote(temp_path)}"
+            if first:
+                command = f'mkdir -p "$(dirname {shlex.quote(path)})" && {command}'
+                first = False
+            result = self.execute(command)
+            if isinstance(result, ExecuteResponse) and result.exit_code not in (0, None):
+                return self._upload_error(path, result)
         result = self.execute(
-            f'mkdir -p "$(dirname {shlex.quote(path)})" '
-            f"&& printf '%s' {shlex.quote(payload)} > {shlex.quote(temp_path)} "
-            f"&& base64 -d {shlex.quote(temp_path)} > {shlex.quote(path)} "
-            f"&& rm {shlex.quote(temp_path)}"
+            f"base64 -d {shlex.quote(temp_path)} > {shlex.quote(path)} && rm {shlex.quote(temp_path)}"
         )
         if isinstance(result, ExecuteResponse) and result.exit_code not in (0, None):
-            return FileUploadResponse(
-                path=path, error=f"base64 upload failed (exit {result.exit_code}): {result.output}"
-            )
+            return self._upload_error(path, result)
         return FileUploadResponse(path=path, error=None)
+
+    @staticmethod
+    def _upload_error(path: str, result: ExecuteResponse) -> FileUploadResponse:
+        return FileUploadResponse(path=path, error=f"base64 upload failed (exit {result.exit_code}): {result.output}")
 
 
 def _disabled_raw_upload_files(self: RawK8sBackend, files: list[tuple[str, bytes]]) -> list[FileUploadResponse]:
@@ -221,7 +236,17 @@ def _build_sandbox_backend(
     # The provider's sandbox is just a wrapper around its execution backend; reuse it to avoid
     # a second connection.
     sandbox = K8sSandbox(backend=kubernetes_sandbox._backend)  # pylint: disable=protected-access
-    return sandbox, (KubernetesSandboxReleasableResource(provider, kubernetes_sandbox.id),)
+    # Middleware offloads artifacts (conversation history, large tool results) under the
+    # backend's artifacts_root, which the summarization middleware only reads from a
+    # composite backend. The pod's root filesystem is not writable by the sandbox user, so
+    # point the artifacts root at the pod's workdir instead of the default "/".
+    composite = CompositeBackend(
+        default=sandbox,
+        routes={},
+        artifacts_root=sandbox_config.workdir,
+    )
+    logger.info("Artifacts root for middleware offloads: %s", composite.artifacts_root)
+    return composite, (KubernetesSandboxReleasableResource(provider, kubernetes_sandbox.id),)
 
 
 class KubernetesSandboxReleasableResource:  # pylint: disable=too-few-public-methods

@@ -1,13 +1,28 @@
 """Webpage fetching helpers."""
 
 import logging
+import warnings
+from collections.abc import Iterator
+from contextlib import contextmanager
 from urllib.parse import urlsplit
 
 import httpx
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, XMLParsedAsHTMLWarning
 from markdownify import markdownify
 
 logger = logging.getLogger(__name__)
+
+
+@contextmanager
+def _html_parser_warnings_suppressed() -> Iterator[None]:
+    """Suppress BeautifulSoup's XML-parsed-as-HTML warning around an HTML parse.
+
+    Fetched pages are always parsed with the HTML parser on purpose; some of them are XML
+    documents (e.g. feeds), which makes the parser emit this warning on every parse.
+    """
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", category=XMLParsedAsHTMLWarning)
+        yield
 
 
 def domain_from_url(url: str) -> str | None:
@@ -17,7 +32,8 @@ def domain_from_url(url: str) -> str | None:
 
 def _extract_plain_text(html: str) -> str:
     """Extract the page's visible text without recursing into the HTML tree."""
-    soup = BeautifulSoup(html, "html.parser")
+    with _html_parser_warnings_suppressed():
+        soup = BeautifulSoup(html, "html.parser")
     for tag in soup.find_all(["script", "style", "noscript"]):
         tag.decompose()
     lines = (line.strip() for line in soup.get_text("\n").splitlines())
@@ -38,7 +54,8 @@ def fetch_as_markdown(url: str, timeout: float = 10.0) -> str:
         logger.info("Webpage fetched successfully")
         html = response.text
         try:
-            return markdownify(html)
+            with _html_parser_warnings_suppressed():
+                return markdownify(html)
         except RecursionError:
             logger.warning("Webpage HTML too deeply nested for markdown conversion; falling back to plain text")
             return _extract_plain_text(html)
