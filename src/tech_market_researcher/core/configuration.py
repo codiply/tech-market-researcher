@@ -464,6 +464,34 @@ class CodeInterpreterConfig(BasePydanticModel):
         return self
 
 
+class RubricConfig(BasePydanticModel):
+    """Rubric-gated report settings. Omit the section (or set enabled: false) to disable.
+
+    When enabled, a grader model judges the agent's response against the criteria at runtime and
+    the agent revises until the grader is satisfied or the iteration cap is reached.
+    """
+
+    enabled: bool = False
+    # Maximum grader iterations per response; the agent stops revising when the cap is reached
+    # without a satisfied verdict.
+    max_iterations: int = Field(default=3, ge=1)
+    # Model the grader runs on. Omit to inherit the supervisor's model.
+    model: ModelConfig | None = None
+    # Scope note prepended to the criteria.
+    scope_note: str = ""
+    # What "done" looks like for a market report; each entry is one criterion the grader judges.
+    criteria: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _check_enabled_fields(self) -> "RubricConfig":
+        if self.enabled:
+            if not self.criteria:
+                raise ConfigurationError("rubric criteria are required when enabled is true")
+            if not self.scope_note:
+                raise ConfigurationError("rubric scope_note is required when enabled is true")
+        return self
+
+
 class SupervisorConfig(BasePydanticModel):
     """Supervisor agent settings."""
 
@@ -472,6 +500,7 @@ class SupervisorConfig(BasePydanticModel):
     checkpointer: CheckpointerConfig = Field(default_factory=CheckpointerConfig)
     backend: AgentBackendConfig = Field(default_factory=AgentBackendConfig)
     code_interpreter: CodeInterpreterConfig = Field(default_factory=CodeInterpreterConfig)
+    rubric: RubricConfig = Field(default_factory=RubricConfig)
     skill_bundles: list[SkillBundleConfig] = Field(default_factory=list)
     subagents: list[SubagentConfig] = Field(default_factory=list)
     capabilities: CapabilitiesConfig

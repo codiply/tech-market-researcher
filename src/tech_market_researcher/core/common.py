@@ -4,6 +4,8 @@ from datetime import datetime
 from typing import Any, Protocol
 from uuid import uuid4
 
+from deepagents.middleware import RUBRIC_GRADER_MESSAGE_SOURCE
+from langchain_core.messages import BaseMessage
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
@@ -57,3 +59,11 @@ class AgentRuntimeContext(BaseModel):
     def thread_id(self) -> str:
         """Conversation key."""
         return f"{self.user_id}:{self.session_id}"
+
+
+def is_rubric_grader_message(message: BaseMessage) -> bool:
+    """Whether the message is synthetic feedback injected by the rubric grader rather than a real user turn."""
+    return (
+        message.name == RUBRIC_GRADER_MESSAGE_SOURCE
+        or message.additional_kwargs.get("lc_source") == RUBRIC_GRADER_MESSAGE_SOURCE
+    )

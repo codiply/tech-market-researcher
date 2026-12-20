@@ -3,3 +3,8 @@ supervisor:
     provider: omlx
     name: Qwen4-35B-A3B-oQ4h-mtp
     max_input_tokens: 225280
+  rubric:
+    model:
+      provider: omlx
+      name: Qwen4-35B-A3B-oQ4h-mtp
+      max_input_tokens: 225280

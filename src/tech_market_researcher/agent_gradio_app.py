@@ -20,7 +20,7 @@ from langchain_core.messages import BaseMessage
 
 from tech_market_researcher.agents.main import TechMarketResearcherAgent, create_agent
 from tech_market_researcher.core.arguments import AgentCommandLineArguments, get_args
-from tech_market_researcher.core.common import AgentRuntimeContext, BasePydanticModel
+from tech_market_researcher.core.common import AgentRuntimeContext, BasePydanticModel, is_rubric_grader_message
 from tech_market_researcher.core.constants import DEFAULT_TIME_ZONE, DEFAULT_USER_ID
 
 # pylint: enable=wrong-import-position
@@ -63,9 +63,17 @@ def _plain_text(content: str | list[str | dict[str, Any]]) -> str:
 
 
 def _to_chat_items(messages: list[BaseMessage]) -> list[dict[str, str]]:
-    """Convert the agent's messages into Gradio chat items, keeping only user/assistant turns."""
+    """Convert the agent's messages into Gradio chat items, keeping user/assistant turns and
+    rubric grader feedback.
+
+    Rubric grader feedback is synthetic, not a real user turn, so it is rendered as a system
+    message instead.
+    """
     return [
-        {"role": _ROLES[message.type], "content": _plain_text(message.content)}
+        {
+            "role": "system" if is_rubric_grader_message(message) else _ROLES[message.type],
+            "content": _plain_text(message.content),
+        }
         for message in messages
         if message.type in _ROLES
     ]

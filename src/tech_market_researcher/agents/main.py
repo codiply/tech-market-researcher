@@ -6,6 +6,8 @@ from datetime import datetime, timezone
 from typing import Any
 
 from deepagents import create_deep_agent
+from deepagents.backends import BackendProtocol
+from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import BaseMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.base import BaseCheckpointSaver
@@ -47,10 +49,13 @@ class TechMarketResearcherAgent:
         agent: CompiledStateGraph[Any, Any],
         environment: str,
         async_releasable_resources: Sequence[AsyncReleasableResource] = (),
+        rubric: str | None = None,
     ) -> None:
         self._agent = agent
         self._environment = environment
         self._async_releasable_resources = tuple(async_releasable_resources)
+        # The rubric the grader judges each response against; None when the rubric gate is off.
+        self._rubric = rubric
 
     @property
     def checkpointer(self) -> Any:
@@ -74,8 +79,13 @@ class TechMarketResearcherAgent:
         }
         # The AgentRuntimeContext constructor always generates a session id, so it is never None here.
         assert context.session_id is not None
+        # The rubric is passed on every invocation so the rubric middleware activates and keeps
+        # its grading run sticky across turns; with no rubric the middleware is a no-op.
+        agent_input: dict[str, Any] = {"messages": messages}
+        if self._rubric is not None:
+            agent_input["rubric"] = self._rubric
         with agent_trace_context(context.session_id, self._environment):
-            result = await self._agent.ainvoke({"messages": messages}, config=config, context=context, version="v1")
+            result = await self._agent.ainvoke(agent_input, config=config, context=context, version="v1")
         logger.debug("Agent turn completed: session=%s, thread=%s", context.session_id, context.thread_id)
         return result
 
@@ -140,6 +150,34 @@ def _apply_config_mutations(
     return ApplicationConfig.model_validate(config)
 
 
+async def _build_deep_agent(
+    config: ApplicationConfig,
+    model: BaseChatModel,
+    checkpointer: BaseCheckpointSaver[Any],
+    backend: BackendProtocol,
+    skills: list[str],
+) -> tuple[CompiledStateGraph[Any, Any], str | None]:
+    """Build the capability toolset, the middleware stack and the deep agent.
+
+    Returns the compiled agent and the rubric text it grades each response against, or None
+    when the rubric gate is off.
+    """
+    capability_toolset = await build_tool_list(config)
+    middleware_container = build_middleware_list(config, capability_toolset)
+    agent = create_deep_agent(
+        model=model,
+        system_prompt=config.supervisor.system_prompt,
+        tools=capability_toolset.flattened_tools(),
+        middleware=middleware_container.middleware_list,
+        subagents=build_subagents(config, config.supervisor.subagents, capability_toolset, model) or None,
+        context_schema=AgentRuntimeContext,
+        checkpointer=checkpointer,
+        skills=skills or None,
+        backend=backend,
+    )
+    return agent, middleware_container.rubric
+
+
 async def create_agent(
     args: AgentCommandLineArguments,
     config_mutations_hooks: list[Callable[[ApplicationConfig], None]] | None = None,
@@ -164,30 +202,17 @@ async def create_agent(
         model_connection.model_name,
     )
     model = build_chat_model(model_connection)
-    capabilities = config.supervisor.capabilities
     # Accumulate releasable resources as they are constructed, so that if construction
     # fails, the caller never receives the agent and whatever was built is released here
     # (e.g. the sandbox pod) instead of leaking.
     async_releasable_resources: list[AsyncReleasableResource] = []
     try:
         checkpointer_wrapper = await get_checkpointer(config.supervisor.checkpointer)
-        checkpointer = checkpointer_wrapper.checkpointer
         async_releasable_resources.append(checkpointer_wrapper)
         backend, backend_resources = build_agent_backend(config.supervisor.backend)
         async_releasable_resources.extend(backend_resources)
         skills = materialize_skill_bundles(backend, config.supervisor.skill_bundles)
-        capability_toolset = await build_tool_list(config)
-        agent = create_deep_agent(
-            model=model,
-            system_prompt=config.supervisor.system_prompt,
-            tools=capability_toolset.flattened_tools(),
-            middleware=build_middleware_list(capabilities, capability_toolset, config.supervisor.code_interpreter),
-            subagents=build_subagents(config, config.supervisor.subagents, capability_toolset, model) or None,
-            context_schema=AgentRuntimeContext,
-            checkpointer=checkpointer,
-            skills=skills or None,
-            backend=backend,
-        )
+        agent, rubric_text = await _build_deep_agent(config, model, checkpointer_wrapper.checkpointer, backend, skills)
         write_debug_dumps(config.debug, agent)
     except BaseException:
         # The caller never receives the agent, so it cannot release the resources itself.
@@ -198,4 +223,5 @@ async def create_agent(
         agent,
         config.environment,
         async_releasable_resources=tuple(async_releasable_resources),
+        rubric=rubric_text,
     )

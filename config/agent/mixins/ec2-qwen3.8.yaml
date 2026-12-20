@@ -3,3 +3,8 @@ supervisor:
     provider: mlflow_gateway
     name: ec2.Qwen3.8-27B-NVFP4-QAD
     max_input_tokens: 262144
+  rubric:
+    model:
+      provider: mlflow_gateway
+      name: ec2.Qwen3.8-27B-NVFP4-QAD
+      max_input_tokens: 262144

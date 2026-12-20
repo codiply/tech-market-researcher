@@ -15,7 +15,7 @@ from rich.console import Console
 
 from tech_market_researcher.agents.main import TechMarketResearcherAgent, create_agent
 from tech_market_researcher.core.arguments import CliCommandLineArguments, get_args
-from tech_market_researcher.core.common import AgentRuntimeContext
+from tech_market_researcher.core.common import AgentRuntimeContext, is_rubric_grader_message
 
 # pylint: enable=wrong-import-position
 
@@ -53,7 +53,9 @@ async def _repl(agent: TechMarketResearcherAgent, args: CliCommandLineArguments)
 
     # Replay the stored conversation for this session, if any.
     for message in await agent.get_messages(context):
-        if message.type == "human":
+        if is_rubric_grader_message(message):
+            console.print(f"[bold yellow]grader>[/bold yellow] {message.content}")
+        elif message.type == "human":
             console.print(f"[bold red]you> [/bold red]{message.content}")
         elif message.type == "ai":
             console.print(f"[bold cyan]agent>[/bold cyan] {message.content}")

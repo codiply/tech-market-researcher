@@ -2,3 +2,7 @@ supervisor:
   model:
     name: bedrock.eu.amazon.nova-2-lite-v1
     max_input_tokens: 300000
+  rubric:
+    model:
+      name: bedrock.eu.amazon.nova-2-lite-v1
+      max_input_tokens: 300000

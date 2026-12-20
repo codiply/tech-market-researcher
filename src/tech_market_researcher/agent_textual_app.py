@@ -29,7 +29,7 @@ from textual_serve.server import Server, to_int
 
 from tech_market_researcher.agents.main import TechMarketResearcherAgent, create_agent
 from tech_market_researcher.core.arguments import AgentCommandLineArguments, get_args
-from tech_market_researcher.core.common import AgentRuntimeContext, BasePydanticModel
+from tech_market_researcher.core.common import AgentRuntimeContext, BasePydanticModel, is_rubric_grader_message
 from tech_market_researcher.core.constants import DEFAULT_TIME_ZONE, DEFAULT_USER_ID
 from tech_market_researcher.core.environment import TAILSCALE_HOST_NAME
 
@@ -77,6 +77,9 @@ class HostAwareServer(Server):
 # Mapping from LangChain message types to the label shown for each turn.
 _ROLES = {"human": "You", "ai": "Agent"}
 _STYLES = {"human": "bold red", "ai": "bold cyan"}
+# Rubric grader feedback is synthetic, not a real user turn, so it gets its own label and style.
+_GRADER_ROLE = "Rubric grader"
+_GRADER_STYLE = "bold yellow"
 
 
 class ChatBotContext(BasePydanticModel):
@@ -105,7 +108,10 @@ def _plain_text(content: str | list[str | dict[str, Any]]) -> str:
 def _message_text(message: BaseMessage) -> Text:
     """Render one conversation turn as a labeled, colored line of text."""
     line = Text()
-    line.append(f"{_ROLES[message.type]}: ", style=_STYLES[message.type])
+    if is_rubric_grader_message(message):
+        line.append(f"{_GRADER_ROLE}: ", style=_GRADER_STYLE)
+    else:
+        line.append(f"{_ROLES[message.type]}: ", style=_STYLES[message.type])
     line.append(_plain_text(message.content))
     return line
 

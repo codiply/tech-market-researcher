@@ -6,13 +6,14 @@ from datetime import datetime, timezone
 from typing import Any
 
 from deepagents import SubAgent
+from deepagents.middleware import RubricEvaluation, RubricMiddleware
 from langchain.agents.middleware import TodoListMiddleware
 from langchain.agents.middleware.todo import write_todos
 from langchain.agents.middleware.types import AgentMiddleware
 from langchain_core.language_models import BaseChatModel
 from langchain_core.tools import BaseTool
 from langchain_quickjs import CodeInterpreterMiddleware
-from pydantic import model_validator
+from pydantic import ConfigDict, model_validator
 
 from tech_market_researcher.capabilities.clock import current_datetime
 from tech_market_researcher.capabilities.indexing import (
@@ -30,8 +31,8 @@ from tech_market_researcher.core.collection_utils import find_duplicates
 from tech_market_researcher.core.common import BasePydanticModel
 from tech_market_researcher.core.configuration import (
     ApplicationConfig,
-    CapabilitiesConfig,
     CodeInterpreterConfig,
+    RubricConfig,
     SubagentConfig,
     TodoListConfig,
     ToolCapabilityConfig,
@@ -44,6 +45,15 @@ from tech_market_researcher.integrations.chroma.collection import EmbeddingModel
 from tech_market_researcher.integrations.chroma.common import get_client
 
 logger = logging.getLogger(__name__)
+
+
+def _log_rubric_evaluation(evaluation: RubricEvaluation) -> None:
+    """Log each grader verdict so rubric-gated runs can be diagnosed from the logs."""
+    logger.info(
+        "Rubric grading: iteration=%s, result=%s",
+        evaluation["iteration"],
+        evaluation["result"],
+    )
 
 
 class CapabilityTools(BasePydanticModel):
@@ -139,22 +149,70 @@ def build_code_interpreter_middleware(
     )
 
 
-def build_middleware_list(
-    config: CapabilitiesConfig,
-    capability_toolset: CapabilityToolset,
-    code_interpreter: CodeInterpreterConfig,
-) -> list[AgentMiddleware[Any, Any, Any]]:
-    """Build the middleware list: the capabilities enabled in the config, plus the code
-    interpreter, which gets programmatic access to the tools of the capabilities
-    exposed to it."""
-    middlewares: list[AgentMiddleware[Any, Any, Any]] = []
-    if config.todo_list.enabled:
-        middlewares.append(TodoListMiddleware())
+class MiddlewareContainer(BasePydanticModel):
+    """The middleware stack built for the agent, plus the rubric text it grades responses
+    against (None when the rubric gate is off)."""
+
+    # AgentMiddleware is not a pydantic-compatible type, so skip schema generation for it.
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    middleware_list: list[AgentMiddleware[Any, Any, Any]]
+    rubric: str | None = None
+
+
+def build_middleware_list(config: ApplicationConfig, capability_toolset: CapabilityToolset) -> MiddlewareContainer:
+    """Build the middleware stack: the capabilities enabled in the config, the code interpreter
+    (which gets programmatic access to the tools of the capabilities exposed to it), and the
+    rubric gate when it is enabled."""
+    supervisor = config.supervisor
+    middleware_list: list[AgentMiddleware[Any, Any, Any]] = []
+    if supervisor.capabilities.todo_list.enabled:
+        middleware_list.append(TodoListMiddleware())
     if middleware := build_code_interpreter_middleware(
-        code_interpreter, capability_toolset.interpreter_tool_names(config.todo_list)
+        supervisor.code_interpreter,
+        capability_toolset.interpreter_tool_names(supervisor.capabilities.todo_list),
     ):
-        middlewares.append(middleware)
-    return middlewares
+        middleware_list.append(middleware)
+    rubric: str | None = None
+    if middleware := _build_rubric_middleware(supervisor.rubric, config):
+        middleware_list.append(middleware)
+        rubric = _build_rubric_text(supervisor.rubric)
+    return MiddlewareContainer(middleware_list=middleware_list, rubric=rubric)
+
+
+def _build_rubric_middleware(rubric: RubricConfig, config: ApplicationConfig) -> AgentMiddleware[Any, Any, Any] | None:
+    """Build the rubric middleware, or None when the rubric gate is disabled.
+
+    The grader judges the agent's response against the configured criteria at runtime; failing
+    criteria are fed back to the agent, which revises until the grader is satisfied or the
+    iteration cap is reached.
+    """
+    if not rubric.enabled:
+        return None
+    grader_model_config = rubric.model or config.supervisor.model
+    grader_model_connection = config.get_model_connection_details(grader_model_config)
+    grader_model = build_chat_model(grader_model_connection)
+    logger.info(
+        "adding the rubric middleware, grader model: %s, max_iterations: %s, criteria count: %s",
+        grader_model_connection.qualified_model_name,
+        rubric.max_iterations,
+        len(rubric.criteria),
+    )
+    return RubricMiddleware(
+        model=grader_model,
+        max_iterations=rubric.max_iterations,
+        on_evaluation=_log_rubric_evaluation,
+    )
+
+
+def _build_rubric_text(rubric: RubricConfig) -> str:
+    """Assemble the rubric the grader judges against: the scope note plus the configured criteria.
+
+    Only call this when the rubric gate is enabled; the text is passed to the agent on every
+    invocation so the middleware activates.
+    """
+    criteria = "\n".join(f"- {criterion}" for criterion in rubric.criteria)
+    return f"{rubric.scope_note}\n\n{criteria}"
 
 
 def _subagent_response_format(subagent: SubagentConfig) -> dict[str, Any] | None:

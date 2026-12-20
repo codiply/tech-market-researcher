@@ -87,6 +87,37 @@ supervisor:
 
 The per-capability `include_in_interpreter` flags expose the capability's tools to the REPL's programmatic tool calling. They are ignored (a warning is logged) when the code interpreter itself is disabled.
 
+## Rubric-gated reports
+
+The rubric gate adds runtime self-correction to the supervisor: a grader model judges each response against configured criteria and feeds the failures back to the agent, which revises until the grader is satisfied or the iteration cap is reached. `supervisor.rubric.enabled` turns the gate on or off; when it is off, the settings below have no effect. The criteria the common config ships with describe what "done" looks like for a market report (structure, cited sources, quantified claims, vendor coverage); they apply only to report-shaped responses, so greetings and clarifying questions are never gated:
+
+```yaml
+supervisor:
+  rubric:
+    enabled: true
+    # Maximum grader iterations per response; the agent stops revising when the cap is reached.
+    max_iterations: 3
+    # Model the grader runs on; omit to inherit the supervisor's model. It is a full model
+    # config, so the grader's context window can be pinned separately via `max_input_tokens`.
+    # model:
+    #   provider: mlflow_gateway
+    #   name: omlx.Qwen4-35B-A3B-oQ4h-mtp
+    #   max_input_tokens: 225280
+    # Scope note prepended to the criteria; required when enabled.
+    scope_note: >-
+      These criteria apply when the agent's response is a market research report or analysis. (...)
+    criteria:
+      - The response is a structured market research report with clear sections (...).
+      - Claims about vendors, products or market trends are grounded in concrete sources (...).
+```
+
+- `criteria` (required when enabled): what "done" looks like, one criterion per entry. It is a config validation error to enable the gate without criteria.
+- `scope_note` (required when enabled): prepended to the criteria; tells the grader which responses the criteria actually apply to (report-shaped answers only, e.g.). It is a config validation error to enable the gate without it.
+- `max_iterations` (default `3`): the grader may ask for revisions this many times per response before the agent settles for the current draft.
+- `model` (optional): the grader's model; omitting it inherits the supervisor's model. Its `max_input_tokens` sets the grader's context window independently of the supervisor's.
+
+Grader feedback is a synthetic notification message (source `rubric_grader`), not a user turn. The UIs label it as such: Textual shows a "Rubric grader" label, the CLI prints `grader>` turns, and Gradio renders the feedback as system messages.
+
 ## Subagents
 
 The supervisor can delegate work to subagents, configured under `supervisor.subagents`. A subagent runs its own system prompt in an isolated context with a small, focused set of capability tools, and returns only its final result to the supervisor — its intermediate tool output stays out of the main conversation:

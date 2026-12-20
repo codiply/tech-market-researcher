@@ -1,4 +1,4 @@
-"""Helpers for building the prompt fragments the evaluators and scorers hand to the judges."""
+"""Prompt-fragment helpers shared by the evaluators and scorers."""
 
 from typing import Any
 

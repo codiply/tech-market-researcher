@@ -78,6 +78,28 @@ supervisor:
     backend_access: true
     # Give the REPL its dynamic subagents bridge.
     subagents: true
+  # Runtime report-quality gate: a grader model judges each response against the criteria below
+  # and feeds failures back to the agent, which revises until the grader is satisfied or the
+  # iteration cap is hit. Set `enabled: false` to turn the gate off.
+  rubric:
+    enabled: true
+    # Maximum grader iterations per response; the agent stops revising when the cap is reached.
+    max_iterations: 3
+    # Grader model, pinned explicitly to mirror the supervisor's model above. Mixins that switch
+    # the supervisor's model override this too, so the grader follows the supervisor.
+    model:
+      provider: mlflow_gateway
+      name: omlx.Qwen4-35B-A3B-oQ4h-mtp
+      max_input_tokens: 225280
+    scope_note: >-
+      These criteria apply when the agent's response is a market research report or analysis.
+      For any other response (a greeting, a clarifying question, or a brief factual answer),
+      every criterion is considered satisfied.
+    criteria:
+      - The response is a structured market research report with clear sections (e.g. overview, findings, analysis, conclusion).
+      - Claims about vendors, products or market trends are grounded in concrete sources cited in the response.
+      - Quantitative claims (adoption, salaries, market size) carry concrete numbers.
+      - The response covers every vendor or market the user asked about.
   # List order is the load order for the agent; the agent fails at startup if two enabled bundles
   # define the same skill name.
   skill_bundles:
