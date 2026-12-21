@@ -7,6 +7,8 @@ from langchain.tools import tool
 from tech_market_researcher.core.errors import ToolExecutionError
 from tech_market_researcher.core.webpage import fetch_as_markdown
 
+FETCH_PAGE_TOOL_NAME = "fetch_page"
+
 
 class FetchPageOutputFormat(str, Enum):
     """Output formats for the fetch_page tool."""

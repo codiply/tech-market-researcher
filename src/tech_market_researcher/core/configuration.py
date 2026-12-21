@@ -475,6 +475,11 @@ class RubricConfig(BasePydanticModel):
     # Maximum grader iterations per response; the agent stops revising when the cap is reached
     # without a satisfied verdict.
     max_iterations: int = Field(default=3, ge=1)
+    # Research budget per response: hard questions graded by the rubric tend to trigger long
+    # research runs, so these caps bound the web_search calls and the distinct sites fetched
+    # with fetch_page. Null means unlimited.
+    max_searches: int | None = Field(default=None, ge=1)
+    max_sites: int | None = Field(default=None, ge=1)
     # Model the grader runs on. Omit to inherit the supervisor's model.
     model: ModelConfig | None = None
     # Scope note prepended to the criteria.

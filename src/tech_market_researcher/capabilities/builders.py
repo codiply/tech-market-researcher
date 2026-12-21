@@ -24,6 +24,7 @@ from tech_market_researcher.capabilities.indexing import (
     MetadataParameter,
     build_index_tools,
 )
+from tech_market_researcher.capabilities.research_budget import ResearchBudgetMiddleware
 from tech_market_researcher.capabilities.runtime_context import runtime_context_debugger
 from tech_market_researcher.capabilities.search import get_search_tool
 from tech_market_researcher.capabilities.webpage import fetch_page
@@ -162,8 +163,8 @@ class MiddlewareContainer(BasePydanticModel):
 
 def build_middleware_list(config: ApplicationConfig, capability_toolset: CapabilityToolset) -> MiddlewareContainer:
     """Build the middleware stack: the capabilities enabled in the config, the code interpreter
-    (which gets programmatic access to the tools of the capabilities exposed to it), and the
-    rubric gate when it is enabled."""
+    (which gets programmatic access to the tools of the capabilities exposed to it), the research
+    budget and the rubric gate when it is enabled."""
     supervisor = config.supervisor
     middleware_list: list[AgentMiddleware[Any, Any, Any]] = []
     if supervisor.capabilities.todo_list.enabled:
@@ -174,21 +175,37 @@ def build_middleware_list(config: ApplicationConfig, capability_toolset: Capabil
     ):
         middleware_list.append(middleware)
     rubric: str | None = None
-    if middleware := _build_rubric_middleware(supervisor.rubric, config):
-        middleware_list.append(middleware)
+    if supervisor.rubric.enabled:
+        if middleware := _build_research_budget_middleware(supervisor.rubric):
+            middleware_list.append(middleware)
+        middleware_list.append(_build_rubric_middleware(supervisor.rubric, config))
         rubric = _build_rubric_text(supervisor.rubric)
     return MiddlewareContainer(middleware_list=middleware_list, rubric=rubric)
 
 
-def _build_rubric_middleware(rubric: RubricConfig, config: ApplicationConfig) -> AgentMiddleware[Any, Any, Any] | None:
-    """Build the rubric middleware, or None when the rubric gate is disabled.
+def _build_research_budget_middleware(rubric: RubricConfig) -> AgentMiddleware[Any, Any, Any] | None:
+    """Build the research budget middleware, or None when no budget cap is set.
+
+    The budget bounds the web_search calls and the distinct sites fetched while working on one
+    response, so rubric-graded hard questions cannot run unbounded research.
+    """
+    if rubric.max_searches is None and rubric.max_sites is None:
+        return None
+    logger.info(
+        "adding the research budget middleware, max_searches: %s, max_sites: %s",
+        rubric.max_searches,
+        rubric.max_sites,
+    )
+    return ResearchBudgetMiddleware(max_searches=rubric.max_searches, max_sites=rubric.max_sites)
+
+
+def _build_rubric_middleware(rubric: RubricConfig, config: ApplicationConfig) -> AgentMiddleware[Any, Any, Any]:
+    """Build the rubric middleware.
 
     The grader judges the agent's response against the configured criteria at runtime; failing
     criteria are fed back to the agent, which revises until the grader is satisfied or the
     iteration cap is reached.
     """
-    if not rubric.enabled:
-        return None
     grader_model_config = rubric.model or config.supervisor.model
     grader_model_connection = config.get_model_connection_details(grader_model_config)
     grader_model = build_chat_model(grader_model_connection)
