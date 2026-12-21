@@ -17,6 +17,8 @@ All access is through the Phoenix client / REST API only. Do not connect to or q
      - Make sure the docker compose stack is up: `./stack.sh ps`; if not, `./stack.sh up -d`.
      - Confirm the evaluation dataset has been bootstrapped (fresh stacks run the bootstrap automatically; re-run with `./stack.sh bootstrap` if a dataset is missing).
      - Run the evaluation from the repo root: `uv run evals --platform phoenix`. Honor flags the user gave, e.g. `--evals-config-name`, `--agent-config-name`, `--example-filter`, `--evaluator-filter`; otherwise use the defaults. This blocks until the experiment finishes; the experiment is named `evals-<timestamp>` and is attached to the dataset named in the evaluation config (`config/evaluations/phoenix/<name>.yaml`).
+     - Always save the evaluation's output to a log file, so you can go back to it without re-running: `mkdir -p .debug/evals/phoenix && uv run evals --platform phoenix 2>&1 | tee .debug/evals/phoenix/eval-$(date +%Y%m%d-%H%M%S).log`. Evaluation runs are expensive (agent runs plus judge calls).
+     - Note the experiment name or id the evaluation prints, so the experiment can be fetched later by id instead of relying on "most recent".
 2. Fetch the experiment data (from the repo root):
 
    ```bash
@@ -26,6 +28,7 @@ All access is through the Phoenix client / REST API only. Do not connect to or q
    - Pass the experiment name/id the user gave; with no argument the script fetches the most recently created experiment whose name starts with `evals-` — which is the experiment created in step 1.
    - Add `--full` when a verdict hinges on the complete text (an agent output, evaluator explanation, or example field): it prints those fields untruncated instead of the default previews, so a passing or failing judgment can be checked against the exact wording.
    - The output contains the experiment's run counts, the dataset's examples (inputs + expected outputs), the per-run agent output, the per-run evaluator evaluations (with errors and explanations), and a summary of evaluator outcomes across all runs, flagging evaluators that failed on every run (those record no result at all).
+   - Save the fetch output to a log file as well, e.g. `... | tee .debug/evals/phoenix/fetch-$(date +%Y%m%d-%H%M%S).log`, so it can be re-analyzed without re-fetching. (Fetching is cheap and read-only.)
    - The summary only covers evaluators that logged results; an evaluator that logged nothing is absent from it, so cross-check the evaluators listed in the evaluation config (`config/evaluations/phoenix/*.yaml`) against the summary and treat any missing one as a likely failure.
 3. Read the full output and analyze it with your judgment. You are looking for problems in the evaluation itself — in the dataset/examples or in the evaluators — while assuming the agent is fixed. Cross-check the pieces against each other: the dataset examples, the agent outputs, the evaluator results and explanations, and the run-level counts, and use your own judgment to decide what is wrong and why. Check that every configured evaluator appears in the summary — a whole evaluator missing from the results (e.g. all its judge invocations failed) is itself a finding, distinct from per-record errors.
 4. Report your findings to the user: a list of issues, each with evidence from the output (example indices, error messages, result values) and which part of the evaluation it affects (dataset or evaluators). If nothing is wrong, say so, noting anything suspicious you could not conclusively attribute.
@@ -49,4 +52,5 @@ Suggest the targeted mode when the context makes it obviously useful: if the use
 - Do not modify any datasets or dataset examples on the Phoenix server — no adding, editing, or deleting examples through the API or directly. Changes to the dataset files in this repo are the only allowed form of a dataset fix.
 - Do not access the Phoenix database (Postgres) directly; the Phoenix client / REST API is the only allowed access path.
 - If the user did not provide an experiment name and does not object to running a fresh evaluation, just run one — do not ask.
+- Evaluation runs are expensive. Never re-run one just to re-read its output: the eval command's output and the fetch script's output are saved under `.debug/evals/phoenix/` (gitignored); consult the saved logs. If an experiment's output was lost, fetch the experiment again (the fetch script is cheap and read-only) — re-running the evaluation is the last resort.
 - The script is read-only; it never mutates Phoenix state.
