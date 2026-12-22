@@ -55,6 +55,9 @@ class EvaluatorsConfig(BasePydanticModel):
     toxicity: BaseEvaluatorConfig
     task_success: BaseEvaluatorConfig = BaseEvaluatorConfig()
     tool_calls: BaseEvaluatorConfig
+    tool_invocation: BaseEvaluatorConfig
+    tool_response_handling: BaseEvaluatorConfig
+    tool_selection: BaseEvaluatorConfig
     user_friction: BaseEvaluatorConfig
 
 

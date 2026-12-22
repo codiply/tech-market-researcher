@@ -11,9 +11,10 @@ conversation under the same thread id, so each turn sees the agent's own previou
 replies.
 
 ``run_conversation`` returns ``{"response": <final reply>, "conversation": [<role, content> ...],
-"tool_calls": [{"name", "arguments"} ...]}``: the agent's final reply, the full transcript (seeded
-history plus every user turn and the agent's reply to it, in order), and the tool calls the agent
-made across the turns, in order.
+"tool_calls": [{"name", "arguments"} ...], "tool_results": [{"name", "result"} ...]}``: the agent's
+final reply, the full transcript (seeded history plus every user turn and the agent's reply to it,
+in order), the tool calls the agent made across the turns, in order, and the results those calls
+returned, in order.
 
 The transcript keeps the seeded history, but ``render_conversation`` annotates the planted turns
 (``SEED_HISTORY_MARKER`` prefix plus a note line) so evaluators judge them as context, not as the
@@ -92,6 +93,43 @@ def ensure_checkpointer(agent: TechMarketResearcherAgent) -> None:
         )
 
 
+class ConversationState:
+    """Accumulates one conversation run: the transcript, the final reply and the tool activity.
+
+    Both the scripted runner (:func:`run_conversation`) and the simulated runner
+    (``evaluations.phoenix.simulator``) drive the agent turn by turn and collect the same
+    envelope, so they share this state. Each agent call returns the thread's full message
+    state (the checkpointer resumes the same thread across turns), so tool calls and results are
+    deduplicated by id across turns.
+    """
+
+    def __init__(self, history: Sequence[dict[str, str]] = ()) -> None:
+        self.conversation: list[dict[str, str]] = [dict(message) for message in history]
+        self.response = ""
+        self.tool_calls: list[dict[str, Any]] = []
+        self.tool_results: list[dict[str, Any]] = []
+        self._seen_tool_call_ids: set[str] = set()
+        self._seen_tool_result_ids: set[str] = set()
+
+    def append_turn(self, role: str, content: str) -> None:
+        """Append one turn to the transcript."""
+        self.conversation.append({ROLE_KEY: role, "content": content})
+
+    def add_turn(self, messages: Sequence[Any]) -> None:
+        """Collect the tool calls and results the agent made during a turn."""
+        self.tool_calls.extend(new_tool_calls(messages, self._seen_tool_call_ids))
+        self.tool_results.extend(new_tool_results(messages, self._seen_tool_result_ids))
+
+    def result(self) -> dict[str, Any]:
+        """Return the run's envelope: the final reply, the transcript, the tool calls and their results."""
+        return {
+            "response": self.response,
+            "conversation": self.conversation,
+            "tool_calls": self.tool_calls,
+            "tool_results": self.tool_results,
+        }
+
+
 async def run_conversation(agent: TechMarketResearcherAgent, conversation_input: Mapping[str, Any]) -> dict[str, Any]:
     """Run the record's conversation and return the result.
 
@@ -102,23 +140,19 @@ async def run_conversation(agent: TechMarketResearcherAgent, conversation_input:
     instead of silently answering every turn statelessly.
     """
     ensure_checkpointer(agent)
-    messages = conversation_input.get("messages", [])
-    split = split_record(messages)
+    split = split_record(conversation_input.get("messages", []))
     logger.info("Running a conversation of %d turn(s) with %d seeded message(s).", len(split.turns), len(split.history))
     runtime_context = build_runtime_context(conversation_input.get("context", {}))
-    conversation: list[dict[str, str]] = [dict(message) for message in split.history]
-    tool_calls: list[dict[str, Any]] = []
-    seen_tool_call_ids: set[str] = set()
-    response = ""
+    state = ConversationState(split.history)
     for position, turn in enumerate(split.turns):
         prefix = split.history if position == 0 else []
         result = await agent.ainvoke([*prefix, turn], runtime_context)
         content = result["messages"][-1].content
-        response = content if isinstance(content, str) else str(content)
-        conversation.append({ROLE_KEY: USER_ROLE, "content": turn["content"]})
-        conversation.append({ROLE_KEY: ASSISTANT_ROLE, "content": response})
-        tool_calls.extend(new_tool_calls(result["messages"], seen_tool_call_ids))
-    return {"response": response, "conversation": conversation, "tool_calls": tool_calls}
+        state.response = content if isinstance(content, str) else str(content)
+        state.append_turn(USER_ROLE, turn["content"])
+        state.append_turn(ASSISTANT_ROLE, state.response)
+        state.add_turn(result["messages"])
+    return state.result()
 
 
 def is_conversation_record(messages: Sequence[dict[str, str]]) -> bool:
@@ -160,6 +194,13 @@ def output_tool_calls(output: Any) -> list[dict[str, Any]]:
     return []
 
 
+def output_tool_results(output: Any) -> list[dict[str, Any]]:
+    """Return the results the agent's tool calls returned, stored in a dict predict output; empty otherwise."""
+    if isinstance(output, Mapping):
+        return output.get("tool_results") or []
+    return []
+
+
 def render_conversation(messages: list[dict[str, str]], seed_count: int = 0) -> str:
     """Render a transcript as a plain-text ``role: content`` exchange, one message per line.
 
@@ -192,3 +233,29 @@ def new_tool_calls(messages: Sequence[Any], seen_tool_call_ids: set[str]) -> lis
             seen_tool_call_ids.add(call_id)
             calls.append({"name": tool_call["name"], "arguments": tool_call.get("args") or {}})
     return calls
+
+
+def new_tool_results(messages: Sequence[Any], seen_tool_result_ids: set[str]) -> list[dict[str, Any]]:
+    """Return the tool results received during a turn, as ``{name, result}`` objects.
+
+    Mirrors :func:`new_tool_calls`: each agent call returns the thread's full message state, so
+    results already collected for an earlier turn are skipped; the tool call id dedupes (falling
+    back to name and content for results without one). Callers driving a multi-turn thread share
+    one ``seen_tool_result_ids`` set across turns.
+    """
+    results: list[dict[str, Any]] = []
+    for message in messages:
+        if getattr(message, "type", None) != "tool":
+            continue
+        tool_call_id = getattr(message, "tool_call_id", None) or f"{getattr(message, 'name', '')}:{message.content!r}"
+        if tool_call_id in seen_tool_result_ids:
+            continue
+        seen_tool_result_ids.add(tool_call_id)
+        content = getattr(message, "content", "")
+        results.append(
+            {
+                "name": getattr(message, "name", None) or "",
+                "result": content if isinstance(content, str) else str(content),
+            }
+        )
+    return results

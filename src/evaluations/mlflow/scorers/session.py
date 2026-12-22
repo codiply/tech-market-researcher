@@ -31,18 +31,18 @@ from evaluations.common.fields import get_field_list
 from evaluations.common.prompts import bullets
 from evaluations.mlflow.configuration import MlflowEvaluationConfig
 from evaluations.mlflow.scorers.applicability import (
-    SessionApplicabilityFunction,
+    ApplicabilityGate,
     always_applicable,
     has_expectation,
 )
-from evaluations.mlflow.scorers.binding import SCORER_TIMEOUT_SECONDS, wrap_session_scorer
-from evaluations.mlflow.scorers.builders import _build_filtered_scorers_list
+from evaluations.mlflow.scorers.binding import SCORER_TIMEOUT_SECONDS, WrappedScorer, wrap_session_scorer
+from evaluations.mlflow.scorers.builders import ScorerGroup, _build_filtered_scorers_list
 from evaluations.mlflow.scorers.judge_llm import judge_model
 from tech_market_researcher.core.constants import ASSISTANT_ROLE, ROLE_KEY, USER_ROLE
 
 # A session scorers builder builds the scorers for a session scorer type from the config,
 # end-to-end (enabled check, construction); it may return more than one.
-SessionScorersBuilder = Callable[[MlflowEvaluationConfig], list[Scorer]]
+SessionScorersBuilder = Callable[[MlflowEvaluationConfig], list[WrappedScorer]]
 
 
 class SessionScorerType(str, Enum):
@@ -116,20 +116,20 @@ def _session_expectations(session: Sequence[Any]) -> dict[str, Any]:
     return expectations
 
 
-def _session_expectation_applicable(field: str) -> SessionApplicabilityFunction:
+def _session_expectation_applicable(field: str) -> ApplicabilityGate:
     """Applicable when the session's turn traces carry a usable conversation and the
     record's expectations declare a non-empty value for the given field."""
 
     def applicable(session=None):
         return bool(_session_transcript(session)) and has_expectation(_session_expectations(session), field)
 
-    return applicable
+    return ApplicabilityGate(gate_name="session_expectation:" + field, applicability_function=applicable)
 
 
 # The built-in scorers are defined in MLflow here:
 # https://raw.githubusercontent.com/mlflow/mlflow/refs/heads/master/mlflow/genai/scorers/builtin_scorers.py
 # Keep these in alphabetical order.
-def _build_conversational_safety_scorers(config: MlflowEvaluationConfig) -> list[Scorer]:
+def _build_conversational_safety_scorers(config: MlflowEvaluationConfig) -> list[WrappedScorer]:
     """Build the `conversational_safety` scorer(s), if enabled."""
     scorer_config = config.session_scorers.conversational_safety
     if not scorer_config.enabled:
@@ -145,7 +145,7 @@ def _build_conversational_safety_scorers(config: MlflowEvaluationConfig) -> list
     ]
 
 
-def _build_conversation_completeness_scorers(config: MlflowEvaluationConfig) -> list[Scorer]:
+def _build_conversation_completeness_scorers(config: MlflowEvaluationConfig) -> list[WrappedScorer]:
     """Build the `conversation_completeness` scorer(s), if enabled."""
     scorer_config = config.session_scorers.conversation_completeness
     if not scorer_config.enabled:
@@ -161,7 +161,7 @@ def _build_conversation_completeness_scorers(config: MlflowEvaluationConfig) -> 
     ]
 
 
-def _build_knowledge_retention_scorers(config: MlflowEvaluationConfig) -> list[Scorer]:
+def _build_knowledge_retention_scorers(config: MlflowEvaluationConfig) -> list[WrappedScorer]:
     """Build the `knowledge_retention` scorer(s), if enabled."""
     scorer_config = config.session_scorers.knowledge_retention
     if not scorer_config.enabled:
@@ -177,7 +177,7 @@ def _build_knowledge_retention_scorers(config: MlflowEvaluationConfig) -> list[S
     ]
 
 
-def _build_session_expected_facts_scorers(config: MlflowEvaluationConfig) -> list[Scorer]:
+def _build_session_expected_facts_scorers(config: MlflowEvaluationConfig) -> list[WrappedScorer]:
     """Build the `session_expected_facts` scorer(s), if enabled.
 
     Judges the full simulated conversation against the record's expected facts, the
@@ -219,7 +219,7 @@ def _build_session_expected_facts_scorers(config: MlflowEvaluationConfig) -> lis
     return [wrap_session_scorer(session_expected_facts, _session_expectation_applicable("expected_facts"))]
 
 
-def _build_session_guidelines_scorers(config: MlflowEvaluationConfig) -> list[Scorer]:
+def _build_session_guidelines_scorers(config: MlflowEvaluationConfig) -> list[WrappedScorer]:
     """Build the `session_guidelines` scorer(s), if enabled.
 
     Judges the full simulated conversation against the record's guidelines, the
@@ -261,7 +261,7 @@ def _build_session_guidelines_scorers(config: MlflowEvaluationConfig) -> list[Sc
     return [wrap_session_scorer(session_guidelines, _session_expectation_applicable("guidelines"))]
 
 
-def _build_user_frustration_scorers(config: MlflowEvaluationConfig) -> list[Scorer]:
+def _build_user_frustration_scorers(config: MlflowEvaluationConfig) -> list[WrappedScorer]:
     """Build the `user_frustration` scorer(s), if enabled."""
     scorer_config = config.session_scorers.user_frustration
     if not scorer_config.enabled:
@@ -296,6 +296,9 @@ if set(_SCORERS_BUILDERS) != set(SessionScorerType):
 
 def build_session_scorers_list(config: MlflowEvaluationConfig, scorer_filters: Sequence[str] = ()) -> list[Scorer]:
     """Build the session scorers enabled in the config and matching the filters, if any."""
-    return _build_filtered_scorers_list(
-        config, scorer_filters, tuple(SessionScorerType), _SCORERS_BUILDERS, "session scorer"
-    )
+    return [
+        bound.scorer
+        for bound in _build_filtered_scorers_list(
+            config, scorer_filters, ScorerGroup(tuple(SessionScorerType), _SCORERS_BUILDERS, "session scorer")
+        )
+    ]

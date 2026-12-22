@@ -55,6 +55,12 @@ evaluators:
     enabled: true
   tool_calls:
     enabled: true
+  tool_invocation:
+    enabled: true
+  tool_response_handling:
+    enabled: true
+  tool_selection:
+    enabled: true
   user_friction:
     enabled: true
 harness:

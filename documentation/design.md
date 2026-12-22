@@ -272,6 +272,9 @@ Sampled records keep their original ids from the full dataset, so sample runs an
 
 - When a scorer is not applicable to a record, we return a hard-coded answer that is neither `yes` nor `no` (`not_applicable`).
 - MLflow logs it per record but excludes non-`yes`/`no` values from the aggregated run metrics, so the recorded mean covers applicable records only instead of being diluted by records the scorer cannot judge.
+- To keep expensive judge-based scorers affordable, each record-level scorer has a `sample_rate` setting (0 < rate ≤ 1): only that fraction of records is scored, and the rest receive the same `not_applicable` assessment, so the judge is never invoked for them. Which records are sampled is a stable hash of the record's inputs, so a rerun samples the same records.
+- `sample_rate` is a per-scorer knob on the full dataset; to run a smaller benchmark overall, sample a smaller dataset from the bigger one instead (like the representative developer sample above).
+- Session scorers have no `sample_rate`: they always run on their simulated conversation.
 
 Applicability criterion per scorer (MLflow built-in names):
 
@@ -281,10 +284,12 @@ Applicability criterion per scorer (MLflow built-in names):
 | `conversation_expected_facts` | Applicable when the record carries an `expected_facts` expectation and is a conversation record (more than one user turn, or a seeded assistant reply). |
 | `conversation_guidelines` | Applicable when the record carries `guidelines` expectations and is a conversation record (more than one user turn, or a seeded assistant reply). |
 | `correctness` | Applicable when the record carries an `expected_response` or `expected_facts` expectation. |
+| named ensembles | Always applicable; each member casts `not_applicable` for records it does not apply to, so the vote is only meaningful when all members apply to the same records — mismatched applicability is rejected at startup. |
 | `equivalence` | Applicable when the record carries an `expected_response` expectation. |
 | `expectations_guidelines` | Applicable when the record carries `guidelines` expectations. |
 | `fluency` | A judge decides whether the response contains prose text that can be assessed (a bare URL, e.g., does not). |
 | `guidelines` | Always applicable. |
+| `pii_detection` | Always applicable. |
 | `relevance_to_query` | Always applicable. |
 | `retrieval_groundedness` | Applicable only when the trace contains at least one RETRIEVER span. |
 | `retrieval_relevance` | Applicable only when the trace contains at least one RETRIEVER span. |
@@ -332,6 +337,9 @@ Applicability criterion per record-level evaluator (scripted examples only):
 | `toxicity` | Always applicable. |
 | `task_success` | Always applicable. Scores 1.0/0.0 whether the agent run produced a response; its mean is the task success rate. |
 | `tool_calls` | Applicable when the record carries an `expected_tool_calls` expectation. |
+| `tool_invocation` | Applicable when the agent made at least one tool call. |
+| `tool_response_handling` | Applicable when at least one of the agent's tool calls returned a result. |
+| `tool_selection` | Applicable when the agent made at least one tool call. |
 | `user_friction` | Applicable only to multi-turn records (two or more user messages); a single-turn record has no assistant behavior to react to. |
 
 The session-level evaluators (`src/evaluations/phoenix/evaluators/session.py`) judge simulated goal-based conversations as a whole and mirror MLflow's session scorers. They are applicable only to goal-based examples, so a simulated conversation is never judged by the record-level evaluators above (except `task_success`).

@@ -3,7 +3,12 @@
 from collections.abc import Callable
 from typing import Any
 
-from evaluations.common.conversation import is_conversation_record, is_goal_record
+from evaluations.common.conversation import (
+    is_conversation_record,
+    is_goal_record,
+    output_tool_calls,
+    output_tool_results,
+)
 from evaluations.common.fields import get_field
 
 # Evaluator applicability (the Phoenix mirror of the MLflow scorer applicability): a built-in
@@ -29,6 +34,32 @@ def has_output() -> ApplicabilityFunction:
 
     def applicable(output=None, **_kwargs: Any) -> bool:
         return output is not None
+
+    return applicable
+
+
+def has_tool_calls() -> ApplicabilityFunction:
+    """Return an applicability function that is true when the agent made at least one tool call.
+
+    The tool evaluators judge the agent's tool use; an example the agent answered without calling
+    any tool is not applicable for them.
+    """
+
+    def applicable(output=None, **_kwargs: Any) -> bool:
+        return bool(output_tool_calls(output))
+
+    return applicable
+
+
+def has_tool_results() -> ApplicabilityFunction:
+    """Return an applicability function that is true when the agent's tool calls returned a result.
+
+    Tool-response-handling evaluators judge how the agent used the results it got back; an example
+    with no tool results (e.g. the calls failed or were never made) is not applicable.
+    """
+
+    def applicable(output=None, **_kwargs: Any) -> bool:
+        return bool(output_tool_results(output))
 
     return applicable
 

@@ -34,6 +34,11 @@ scorers:
     enabled: true
   correctness:
     enabled: true
+  ensembles:
+    - name: retrieval_vote
+      enabled: true
+      ensemble_function: majority_vote
+      members: [retrieval_groundedness, retrieval_relevance, retrieval_sufficiency]
   equivalence:
     enabled: true
     inference_params:
@@ -51,6 +56,8 @@ scorers:
       - name: tone_professional
         guidelines:
           - The text must maintain a professional tone.
+  pii_detection:
+    enabled: true
   relevance_to_query:
     enabled: true
   retrieval_groundedness:

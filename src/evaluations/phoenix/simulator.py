@@ -21,7 +21,7 @@ from typing import Any
 from phoenix.evals.llm import LLM
 
 from evaluations.common.constants import GOAL_INPUT_KEY
-from evaluations.common.conversation import ensure_checkpointer, new_tool_calls, render_conversation
+from evaluations.common.conversation import ConversationState, ensure_checkpointer, render_conversation
 from evaluations.common.prompts import bullets
 from evaluations.common.runtime_context import build_runtime_context
 from evaluations.phoenix.evaluators.judge_llm import gateway_llm
@@ -239,7 +239,8 @@ async def simulate_conversation(
     empty message, or the turn cap is reached.
 
     Returns the same envelope as ``run_conversation``: ``{"response": <final reply>,
-    "conversation": [<role, content> ...], "tool_calls": [{"name", "arguments"} ...]}``.
+    "conversation": [<role, content> ...], "tool_calls": [{"name", "arguments"} ...],
+    "tool_results": [{"name", "result"} ...]}``.
     """
     ensure_checkpointer(agent)
     llm = gateway_llm(user_model_name)
@@ -247,17 +248,14 @@ async def simulate_conversation(
     # One runtime context for the whole conversation, so the checkpointer keeps it in a single
     # thread: every agent call resumes the conversation the simulated user is building.
     runtime_context = build_runtime_context(goal_input.get("context") or {})
-    conversation: list[dict[str, str]] = []
-    tool_calls: list[dict[str, Any]] = []
-    seen_tool_call_ids: set[str] = set()
-    response = ""
+    state = ConversationState()
     for turn_number in range(1, max_turns + 1):
-        user_message = await _generate_user_message(llm, goal_input, conversation, response)
-        conversation.append({ROLE_KEY: USER_ROLE, "content": user_message})
+        user_message = await _generate_user_message(llm, goal_input, state.conversation, state.response)
+        state.append_turn(USER_ROLE, user_message)
         result = await agent.ainvoke([{ROLE_KEY: USER_ROLE, "content": user_message}], runtime_context)
         content = result["messages"][-1].content
-        response = content if isinstance(content, str) else str(content)
-        if not response.strip():
+        state.response = content if isinstance(content, str) else str(content)
+        if not state.response.strip():
             # Mirror MLflow: an empty assistant reply stops the conversation and is not recorded.
             logger.info(
                 "Simulated session %s stopped early: empty agent reply at turn %d of %d.",
@@ -266,15 +264,15 @@ async def simulate_conversation(
                 max_turns,
             )
             break
-        conversation.append({ROLE_KEY: ASSISTANT_ROLE, "content": response})
-        tool_calls.extend(new_tool_calls(result["messages"], seen_tool_call_ids))
+        state.append_turn(ASSISTANT_ROLE, state.response)
+        state.add_turn(result["messages"])
         logger.info(
             "Simulated session %s replied to turn %d of %d.",
             runtime_context.session_id,
             turn_number,
             max_turns,
         )
-        if await _goal_achieved(llm, goal, conversation, response):
+        if await _goal_achieved(llm, goal, state.conversation, state.response):
             logger.info(
                 "Simulated session %s achieved its goal on turn %d of %d.",
                 runtime_context.session_id,
@@ -288,4 +286,4 @@ async def simulate_conversation(
             runtime_context.session_id,
             max_turns,
         )
-    return {"response": response, "conversation": conversation, "tool_calls": tool_calls}
+    return state.result()

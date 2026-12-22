@@ -1,5 +1,6 @@
 """Builders that turn the capabilities config into agent tools and middlewares."""
 
+import json
 import logging
 from collections.abc import Sequence
 from datetime import datetime, timezone
@@ -46,6 +47,17 @@ from tech_market_researcher.integrations.chroma.collection import EmbeddingModel
 from tech_market_researcher.integrations.chroma.common import get_client
 
 logger = logging.getLogger(__name__)
+
+
+def render_available_tools(tools: Sequence[Any]) -> str:
+    """Render the agent's tools as a readable description of what it can call."""
+    lines: list[str] = []
+    for tool in tools:
+        lines.append(f"- {tool.name}: {tool.description}")
+        arguments = getattr(tool, "args", None)
+        if arguments:
+            lines.append(f"  arguments: {json.dumps(arguments, default=str)}")
+    return "\n".join(lines)
 
 
 def _log_rubric_evaluation(evaluation: RubricEvaluation) -> None:

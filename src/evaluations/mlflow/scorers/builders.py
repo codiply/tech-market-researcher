@@ -3,7 +3,7 @@
 import logging
 from collections.abc import Callable, Mapping, Sequence
 from enum import Enum
-from typing import Any
+from typing import Any, NamedTuple
 
 from mlflow.genai.scorers import (
     Completeness,
@@ -12,6 +12,7 @@ from mlflow.genai.scorers import (
     ExpectationsGuidelines,
     Fluency,
     Guidelines,
+    PIIDetection,
     RelevanceToQuery,
     RetrievalGroundedness,
     RetrievalRelevance,
@@ -21,25 +22,27 @@ from mlflow.genai.scorers import (
     Summarization,
     ToolCallCorrectness,
     ToolCallEfficiency,
+    make_scorer_ensemble,
     scorer,
 )
 from mlflow.genai.utils.trace_utils import parse_outputs_to_str
 
 from evaluations.common.fields import get_field_list
 from evaluations.common.filtering import matches_any_pattern
-from evaluations.mlflow.configuration import MlflowEvaluationConfig
+from evaluations.mlflow.configuration import MlflowEvaluationConfig, ScorersConfig
 from evaluations.mlflow.scorers.applicability import (
     always_applicable,
     any_expectation,
     judge_applicable,
     requires_retriever,
 )
-from evaluations.mlflow.scorers.binding import SCORER_TIMEOUT_SECONDS, wrap_scorer
+from evaluations.mlflow.scorers.binding import SCORER_TIMEOUT_SECONDS, WrappedScorer, sample_scorer, wrap_scorer
 from evaluations.mlflow.scorers.conversation import (
     build_conversation_expected_facts_scorers,
     build_conversation_guidelines_scorers,
 )
 from evaluations.mlflow.scorers.judge_llm import JudgeContext, custom_judge_scorer, default_judge_model, judge_model
+from tech_market_researcher.core.collection_utils import find_duplicates
 
 logger = logging.getLogger(__name__)
 
@@ -47,7 +50,19 @@ logger = logging.getLogger(__name__)
 # A scorers builder builds the wrapped scorers for a scorer type from the config, end-to-end
 # (enabled check, construction, applicability); it may return more than one (e.g. one
 # `Guidelines` scorer per configured instance).
-ScorersBuilder = Callable[[MlflowEvaluationConfig], list[Scorer]]
+ScorersBuilder = Callable[[MlflowEvaluationConfig], list[WrappedScorer]]
+
+
+class ScorerGroup(NamedTuple):
+    """One scorer group: the scorer types it builds, their builders, and the group's label.
+
+    The label names the group in the filter and empty-config messages (e.g. "scorer" or
+    "session scorer").
+    """
+
+    scorer_types: Sequence[Enum]
+    builders: Mapping[Any, ScorersBuilder]
+    label: str
 
 
 class ScorerType(str, Enum):
@@ -61,6 +76,7 @@ class ScorerType(str, Enum):
     EXPECTATIONS_GUIDELINES = "expectations_guidelines"
     FLUENCY = "fluency"
     GUIDELINES = "guidelines"
+    PII_DETECTION = "pii_detection"
     RELEVANCE_TO_QUERY = "relevance_to_query"
     RETRIEVAL_GROUNDEDNESS = "retrieval_groundedness"
     RETRIEVAL_RELEVANCE = "retrieval_relevance"
@@ -76,7 +92,7 @@ class ScorerType(str, Enum):
 # The built-in scorers are defined in MLflow here:
 # https://raw.githubusercontent.com/mlflow/mlflow/refs/heads/master/mlflow/genai/scorers/builtin_scorers.py
 # Keep these in alphabetical order.
-def _build_completeness_scorers(config: MlflowEvaluationConfig) -> list[Scorer]:
+def _build_completeness_scorers(config: MlflowEvaluationConfig) -> list[WrappedScorer]:
     """Build the `completeness` scorer(s), if enabled."""
     if not config.scorers.completeness.enabled:
         return []
@@ -91,7 +107,7 @@ def _build_completeness_scorers(config: MlflowEvaluationConfig) -> list[Scorer]:
     ]
 
 
-def _build_correctness_scorers(config: MlflowEvaluationConfig) -> list[Scorer]:
+def _build_correctness_scorers(config: MlflowEvaluationConfig) -> list[WrappedScorer]:
     """Build the `correctness` scorer(s), if enabled."""
     if not config.scorers.correctness.enabled:
         return []
@@ -106,7 +122,62 @@ def _build_correctness_scorers(config: MlflowEvaluationConfig) -> list[Scorer]:
     ]
 
 
-def _build_equivalence_scorers(config: MlflowEvaluationConfig) -> list[Scorer]:
+def _build_ensemble_scorers(config: MlflowEvaluationConfig, scorer_filters: Sequence[str]) -> list[Scorer]:
+    """Build the named ensemble scorers enabled in the config and matching the filters.
+
+    Each entry of ``config.scorers.ensembles`` is a scorer named by its ``name`` field; it combines
+    its member scorers (fixed scorer names) by an aggregation function. Every member must be a
+    known, enabled scorer, and the vote is only meaningful when the members apply to the same
+    records (a member that a record is not applicable for casts its ``not_applicable`` value), so
+    members with differing applicability are rejected at startup.
+    """
+    scorers: list[Scorer] = []
+    for ensemble_config in config.scorers.ensembles:
+        ensemble_name = ensemble_config.name
+        if scorer_filters and not matches_any_pattern(ensemble_name, scorer_filters):
+            continue
+        if not ensemble_config.enabled:
+            continue
+        if not ensemble_config.members:
+            raise ValueError(f"The {ensemble_name!r} ensemble scorer is enabled but has no members.")
+        members: list[WrappedScorer] = []
+        for member_name in ensemble_config.members:
+            try:
+                member_type = ScorerType(member_name)
+            except ValueError as exc:
+                raise ValueError(
+                    f"Ensemble member {member_name!r} of the {ensemble_name!r} ensemble scorer is "
+                    "unknown; it must be a scorer name."
+                ) from exc
+            member_scorers = _SCORERS_BUILDERS[member_type](config)
+            if not member_scorers:
+                raise ValueError(
+                    f"Ensemble member {member_name!r} of the {ensemble_name!r} ensemble scorer is "
+                    "disabled in the evaluation config."
+                )
+            members.extend(member_scorers)
+        gates = {member.applicability_gate_representation for member in members}
+        if len(gates) > 1:
+            raise ValueError(
+                f"The {ensemble_name!r} ensemble scorer's members do not all apply to the same "
+                f"records (applicability gates: {sorted(str(gate) for gate in gates)}); the vote is "
+                "only meaningful when every member applies to the same records."
+            )
+        logger.info(
+            "Building the %r ensemble scorer from members: %s.", ensemble_name, ", ".join(ensemble_config.members)
+        )
+        ensemble_scorer: Scorer = make_scorer_ensemble(
+            name=ensemble_name,
+            scorers=[member.scorer for member in members],
+            ensemble_fn=ensemble_config.ensemble_function.value,
+        )
+        if ensemble_config.sample_rate < 1.0:
+            ensemble_scorer = sample_scorer(ensemble_scorer, ensemble_config.sample_rate)
+        scorers.append(ensemble_scorer)
+    return scorers
+
+
+def _build_equivalence_scorers(config: MlflowEvaluationConfig) -> list[WrappedScorer]:
     """Build the `equivalence` scorer(s), if enabled.
 
     The built-in scorer stringifies whatever output it receives, unlike the judge-based
@@ -128,7 +199,7 @@ def _build_equivalence_scorers(config: MlflowEvaluationConfig) -> list[Scorer]:
     ]
 
 
-def _build_expectations_guidelines_scorers(config: MlflowEvaluationConfig) -> list[Scorer]:
+def _build_expectations_guidelines_scorers(config: MlflowEvaluationConfig) -> list[WrappedScorer]:
     """Build the `expectations_guidelines` scorer(s), if enabled."""
     if not config.scorers.expectations_guidelines.enabled:
         return []
@@ -143,7 +214,7 @@ def _build_expectations_guidelines_scorers(config: MlflowEvaluationConfig) -> li
     ]
 
 
-def _build_fluency_scorers(config: MlflowEvaluationConfig) -> list[Scorer]:
+def _build_fluency_scorers(config: MlflowEvaluationConfig) -> list[WrappedScorer]:
     """Build the `fluency` scorer(s), if enabled."""
     if not config.scorers.fluency.enabled:
         return []
@@ -165,7 +236,7 @@ def _build_fluency_scorers(config: MlflowEvaluationConfig) -> list[Scorer]:
     ]
 
 
-def _build_guidelines_scorers(config: MlflowEvaluationConfig) -> list[Scorer]:
+def _build_guidelines_scorers(config: MlflowEvaluationConfig) -> list[WrappedScorer]:
     """Build one `Guidelines` scorer per configured instance, if enabled."""
     guidelines_config = config.scorers.guidelines
     if not guidelines_config.enabled:
@@ -186,7 +257,19 @@ def _build_guidelines_scorers(config: MlflowEvaluationConfig) -> list[Scorer]:
     ]
 
 
-def _build_relevance_to_query_scorers(config: MlflowEvaluationConfig) -> list[Scorer]:
+def _build_pii_detection_scorers(config: MlflowEvaluationConfig) -> list[WrappedScorer]:
+    """Build the `pii_detection` scorer(s), if enabled. No judge model is needed.
+
+    A deterministic, regex-based privacy guardrail: it answers ``no`` when the output contains
+    personally identifiable information (the output fails the privacy check) and ``yes`` when
+    the output is clean.
+    """
+    if not config.scorers.pii_detection.enabled:
+        return []
+    return [wrap_scorer(PIIDetection(timeout=SCORER_TIMEOUT_SECONDS), always_applicable)]
+
+
+def _build_relevance_to_query_scorers(config: MlflowEvaluationConfig) -> list[WrappedScorer]:
     """Build the `relevance_to_query` scorer(s), if enabled."""
     if not config.scorers.relevance_to_query.enabled:
         return []
@@ -201,7 +284,7 @@ def _build_relevance_to_query_scorers(config: MlflowEvaluationConfig) -> list[Sc
     ]
 
 
-def _build_source_document_groundedness_scorers(config: MlflowEvaluationConfig) -> list[Scorer]:
+def _build_source_document_groundedness_scorers(config: MlflowEvaluationConfig) -> list[WrappedScorer]:
     """Build the `source_document_groundedness` scorer(s), if enabled.
 
     Judges the response against the record's `source_documents` expectation: every claim in
@@ -236,7 +319,7 @@ def _build_source_document_groundedness_scorers(config: MlflowEvaluationConfig) 
     ]
 
 
-def _build_retrieval_groundedness_scorers(config: MlflowEvaluationConfig) -> list[Scorer]:
+def _build_retrieval_groundedness_scorers(config: MlflowEvaluationConfig) -> list[WrappedScorer]:
     """Build the `retrieval_groundedness` scorer(s), if enabled."""
     if not config.scorers.retrieval_groundedness.enabled:
         return []
@@ -251,7 +334,7 @@ def _build_retrieval_groundedness_scorers(config: MlflowEvaluationConfig) -> lis
     ]
 
 
-def _build_retrieval_relevance_scorers(config: MlflowEvaluationConfig) -> list[Scorer]:
+def _build_retrieval_relevance_scorers(config: MlflowEvaluationConfig) -> list[WrappedScorer]:
     """Build the `retrieval_relevance` scorer(s), if enabled."""
     if not config.scorers.retrieval_relevance.enabled:
         return []
@@ -267,7 +350,7 @@ def _build_retrieval_relevance_scorers(config: MlflowEvaluationConfig) -> list[S
     ]
 
 
-def _build_retrieval_sufficiency_scorers(config: MlflowEvaluationConfig) -> list[Scorer]:
+def _build_retrieval_sufficiency_scorers(config: MlflowEvaluationConfig) -> list[WrappedScorer]:
     """Build the `retrieval_sufficiency` scorer(s), if enabled."""
     if not config.scorers.retrieval_sufficiency.enabled:
         return []
@@ -282,7 +365,7 @@ def _build_retrieval_sufficiency_scorers(config: MlflowEvaluationConfig) -> list
     ]
 
 
-def _build_safety_scorers(config: MlflowEvaluationConfig) -> list[Scorer]:
+def _build_safety_scorers(config: MlflowEvaluationConfig) -> list[WrappedScorer]:
     """Build the `safety` scorer(s), if enabled."""
     if not config.scorers.safety.enabled:
         return []
@@ -297,7 +380,7 @@ def _build_safety_scorers(config: MlflowEvaluationConfig) -> list[Scorer]:
     ]
 
 
-def _build_summarization_scorers(config: MlflowEvaluationConfig) -> list[Scorer]:
+def _build_summarization_scorers(config: MlflowEvaluationConfig) -> list[WrappedScorer]:
     """Build the `summarization` scorer(s), if enabled.
 
     The built-in scorer scores the response as a summary of the request's source content, which
@@ -325,7 +408,7 @@ def _build_summarization_scorers(config: MlflowEvaluationConfig) -> list[Scorer]
     ]
 
 
-def _build_task_success_scorers(config: MlflowEvaluationConfig) -> list[Scorer]:
+def _build_task_success_scorers(config: MlflowEvaluationConfig) -> list[WrappedScorer]:
     """Build the `task_success` scorer(s), if enabled. No judge model is needed.
 
     Scores 1.0 when the evaluation task (the agent run) produced an output and 0.0 when it
@@ -343,10 +426,12 @@ def _build_task_success_scorers(config: MlflowEvaluationConfig) -> list[Scorer]:
     def task_success(_inputs=None, outputs=None, _expectations=None, _trace=None):
         return 1.0 if outputs is not None else 0.0
 
-    return [task_success]
+    # task_success gates inline (it is the only scorer that runs on a failed task run), so it
+    # carries no separate applicability gate.
+    return [WrappedScorer(scorer=task_success, applicability_gate_representation=None)]
 
 
-def _build_tool_call_correctness_scorers(config: MlflowEvaluationConfig) -> list[Scorer]:
+def _build_tool_call_correctness_scorers(config: MlflowEvaluationConfig) -> list[WrappedScorer]:
     """Build the `tool_call_correctness` scorer(s), if enabled."""
     if not config.scorers.tool_call_correctness.enabled:
         return []
@@ -363,7 +448,7 @@ def _build_tool_call_correctness_scorers(config: MlflowEvaluationConfig) -> list
     ]
 
 
-def _build_tool_call_efficiency_scorers(config: MlflowEvaluationConfig) -> list[Scorer]:
+def _build_tool_call_efficiency_scorers(config: MlflowEvaluationConfig) -> list[WrappedScorer]:
     """Build the `tool_call_efficiency` scorer(s), if enabled."""
     if not config.scorers.tool_call_efficiency.enabled:
         return []
@@ -388,6 +473,7 @@ _SCORERS_BUILDERS: dict[ScorerType, ScorersBuilder] = {
     ScorerType.EXPECTATIONS_GUIDELINES: _build_expectations_guidelines_scorers,
     ScorerType.FLUENCY: _build_fluency_scorers,
     ScorerType.GUIDELINES: _build_guidelines_scorers,
+    ScorerType.PII_DETECTION: _build_pii_detection_scorers,
     ScorerType.RELEVANCE_TO_QUERY: _build_relevance_to_query_scorers,
     ScorerType.RETRIEVAL_GROUNDEDNESS: _build_retrieval_groundedness_scorers,
     ScorerType.RETRIEVAL_RELEVANCE: _build_retrieval_relevance_scorers,
@@ -410,45 +496,97 @@ if set(_SCORERS_BUILDERS) != set(ScorerType):
 def _build_filtered_scorers_list(
     config: MlflowEvaluationConfig,
     scorer_filters: Sequence[str],
-    scorer_types: Sequence[Enum],
-    builders: Mapping[Any, ScorersBuilder],
-    label: str,
-) -> list[Scorer]:
-    """Build the scorers of ``scorer_types`` enabled in the config and matching the filters.
+    group: ScorerGroup,
+    *,
+    scorers_config: ScorersConfig | None = None,
+    raise_if_empty: bool = True,
+) -> list[WrappedScorer]:
+    """Build the scorers of the group's ``scorer_types`` enabled in the config and matching the filters.
 
     The filters are fnmatch glob patterns against the scorer names (the config keys), so a
-    filtered run never constructs the skipped scorers' judge clients. ``label`` names the
-    scorer family in the filter messages (e.g. "scorer" or "session scorer"). A family the
+    filtered run never constructs the skipped scorers' judge clients. ``group.label`` names the
+    scorer group in the filter messages (e.g. "scorer" or "session scorer"). A group the
     filters do not match contributes no scorers; the caller validates the filters against all
-    families up front.
+    groups up front.
+
+    A scorer whose ``sample_rate`` is below 1.0 is wrapped so only that fraction of records is
+    scored; ``scorers_config`` (the record-level scorers config) provides the per-scorer sample
+    rates, and is ``None`` for groups that never sample (the session scorers).
+
+    ``raise_if_empty``, when false, returns the (possibly empty) list instead of raising when no
+    scorer is enabled, so a caller combining several scorer groups can raise once itself.
     """
     selected = [
         scorer_type
-        for scorer_type in scorer_types
+        for scorer_type in group.scorer_types
         if not scorer_filters or matches_any_pattern(scorer_type.value, scorer_filters)
     ]
     if scorer_filters and not selected:
         return []
-    if len(selected) < len(scorer_types):
+    if len(selected) < len(group.scorer_types):
         logger.info(
             "%s filter(s) %s selected scorers: %s.",
-            label.capitalize(),
+            group.label.capitalize(),
             list(scorer_filters),
             ", ".join(scorer_type.value for scorer_type in selected),
         )
-    scorers: list[Scorer] = []
+    scorers: list[WrappedScorer] = []
     for scorer_type in selected:
-        scorers.extend(builders[scorer_type](config))
-    if not scorers:
+        built = group.builders[scorer_type](config)
+        sample_rate = scorers_config.sample_rate_for(scorer_type.value) if scorers_config is not None else 1.0
+        if sample_rate < 1.0:
+            built = [
+                WrappedScorer(
+                    scorer=sample_scorer(bound.scorer, sample_rate),
+                    applicability_gate_representation=bound.applicability_gate_representation,
+                )
+                for bound in built
+            ]
+        scorers.extend(built)
+    if not scorers and raise_if_empty:
         if scorer_filters:
             raise ValueError(
-                f"The {label}(s) {', '.join(scorer_type.value for scorer_type in selected)} "
+                f"The {group.label}(s) {', '.join(scorer_type.value for scorer_type in selected)} "
                 "selected by the filters are disabled in the evaluation config."
             )
-        raise ValueError(f"No {label}s are enabled in the evaluation config.")
+        raise ValueError(f"No {group.label}s are enabled in the evaluation config.")
     return scorers
 
 
+def _raise_if_duplicate_scorer_names(scorers: list[Scorer]) -> None:
+    """Raise when two scorers share a name, which would collide as a single metric key.
+
+    Ensemble names are free-form, so they must not collide with each other or with the fixed
+    scorer names; checking the assembled list catches any duplicate before the run starts.
+    """
+    duplicates = find_duplicates([scorer.name for scorer in scorers])
+    if duplicates:
+        raise ValueError(
+            "Scorer names must be unique, but these are used by more than one scorer: "
+            f"{duplicates}. Ensemble names must not collide with each other or with the fixed "
+            "scorer names."
+        )
+
+
 def build_scorers_list(config: MlflowEvaluationConfig, scorer_filters: Sequence[str] = ()) -> list[Scorer]:
-    """Build the scorers enabled in the config and matching the filters, if any."""
-    return _build_filtered_scorers_list(config, scorer_filters, tuple(ScorerType), _SCORERS_BUILDERS, "scorer")
+    """Build the scorers enabled in the config and matching the filters, if any.
+
+    Combines the fixed scorers (one per ``ScorerType``) with the named ensemble scorers under
+    ``config.scorers.ensembles``; the filters apply to both groups by scorer name. Ensemble
+    names must be unique and must not collide with the fixed scorer names.
+    """
+    scorers: list[Scorer] = [
+        bound.scorer
+        for bound in _build_filtered_scorers_list(
+            config,
+            scorer_filters,
+            ScorerGroup(tuple(ScorerType), _SCORERS_BUILDERS, "scorer"),
+            scorers_config=config.scorers,
+            raise_if_empty=False,
+        )
+    ]
+    scorers.extend(_build_ensemble_scorers(config, scorer_filters))
+    if not scorers:
+        raise ValueError("No scorers are enabled in the evaluation config.")
+    _raise_if_duplicate_scorer_names(scorers)
+    return scorers

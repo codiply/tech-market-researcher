@@ -17,6 +17,7 @@ from tech_market_researcher.capabilities.builders import (
     build_middleware_list,
     build_subagents,
     build_tool_list,
+    render_available_tools,
 )
 from tech_market_researcher.core.agent_backend import build_agent_backend
 from tech_market_researcher.core.arguments import AgentCommandLineArguments
@@ -50,17 +51,25 @@ class TechMarketResearcherAgent:
         environment: str,
         async_releasable_resources: Sequence[AsyncReleasableResource] = (),
         rubric: str | None = None,
+        available_tools: str | None = None,
     ) -> None:
         self._agent = agent
         self._environment = environment
         self._async_releasable_resources = tuple(async_releasable_resources)
         # The rubric the grader judges each response against; None when the rubric gate is off.
         self._rubric = rubric
+        # A readable description of the tools the agent can call; None when not provided.
+        self._available_tools = available_tools
 
     @property
     def checkpointer(self) -> Any:
         """The wrapped graph's conversation checkpointer (None if the graph has none)."""
         return self._agent.checkpointer
+
+    @property
+    def available_tools(self) -> str | None:
+        """A readable description of the tools the agent can call; None when not provided."""
+        return self._available_tools
 
     async def ainvoke(
         self,
@@ -156,11 +165,11 @@ async def _build_deep_agent(
     checkpointer: BaseCheckpointSaver[Any],
     backend: BackendProtocol,
     skills: list[str],
-) -> tuple[CompiledStateGraph[Any, Any], str | None]:
+) -> tuple[CompiledStateGraph[Any, Any], str | None, str]:
     """Build the capability toolset, the middleware stack and the deep agent.
 
-    Returns the compiled agent and the rubric text it grades each response against, or None
-    when the rubric gate is off.
+    Returns the compiled agent, the rubric text it grades each response against (or None when
+    the rubric gate is off) and a readable description of the tools the agent can call.
     """
     capability_toolset = await build_tool_list(config)
     middleware_container = build_middleware_list(config, capability_toolset)
@@ -175,7 +184,7 @@ async def _build_deep_agent(
         skills=skills or None,
         backend=backend,
     )
-    return agent, middleware_container.rubric
+    return agent, middleware_container.rubric, render_available_tools(capability_toolset.flattened_tools())
 
 
 async def create_agent(
@@ -212,7 +221,9 @@ async def create_agent(
         backend, backend_resources = build_agent_backend(config.supervisor.backend)
         async_releasable_resources.extend(backend_resources)
         skills = materialize_skill_bundles(backend, config.supervisor.skill_bundles)
-        agent, rubric_text = await _build_deep_agent(config, model, checkpointer_wrapper.checkpointer, backend, skills)
+        agent, rubric_text, available_tools = await _build_deep_agent(
+            config, model, checkpointer_wrapper.checkpointer, backend, skills
+        )
         write_debug_dumps(config.debug, agent)
     except BaseException:
         # The caller never receives the agent, so it cannot release the resources itself.
@@ -224,4 +235,5 @@ async def create_agent(
         config.environment,
         async_releasable_resources=tuple(async_releasable_resources),
         rubric=rubric_text,
+        available_tools=available_tools,
     )

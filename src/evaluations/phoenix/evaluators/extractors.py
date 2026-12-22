@@ -1,5 +1,6 @@
 """The Phoenix input-mapping functions that bind the evaluators' prompt fields to example values."""
 
+import json
 from collections.abc import Mapping
 from typing import Any
 
@@ -7,6 +8,7 @@ from evaluations.common.conversation import (
     conversation_messages,
     final_response,
     output_tool_calls,
+    output_tool_results,
     render_conversation,
     seed_message_count,
 )
@@ -101,3 +103,21 @@ def expected_tool_calls(expected: Mapping[str, Any] | None = None) -> list[dict[
 def agent_tool_calls(task_output: Any = "") -> list[dict[str, Any]]:
     """Return the tool calls the agent made, as ``{name, arguments}`` objects from the task output."""
     return [dict(call) for call in output_tool_calls(task_output)]
+
+
+def available_tools(task_output: Any = "") -> str:
+    """Return the description of the tools the agent could call, from the task output."""
+    if isinstance(task_output, Mapping):
+        return str(task_output.get("available_tools") or "")
+    return ""
+
+
+def agent_tool_calls_text(task_output: Any = "") -> str:
+    """Render the tool calls the agent made as a plain-text list of ``name(arguments)`` calls."""
+    calls = output_tool_calls(task_output)
+    return "\n".join(f"- {call['name']}({json.dumps(call.get('arguments') or {}, default=str)})" for call in calls)
+
+
+def agent_tool_results_text(task_output: Any = "") -> str:
+    """Render the results the agent's tool calls returned as a plain-text list."""
+    return "\n".join(f"- {result['name']}: {result['result']}" for result in output_tool_results(task_output))

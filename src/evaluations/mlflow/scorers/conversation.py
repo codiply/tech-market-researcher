@@ -6,7 +6,7 @@ and the transcript rendering both read the record's messages.
 """
 
 from mlflow.genai.judges import meets_guidelines
-from mlflow.genai.scorers import Scorer, scorer
+from mlflow.genai.scorers import scorer
 
 from evaluations.common.conversation import (
     is_conversation_record,
@@ -17,11 +17,11 @@ from evaluations.common.fields import get_field, get_field_list
 from evaluations.common.prompts import bullets
 from evaluations.mlflow.configuration import MlflowEvaluationConfig
 from evaluations.mlflow.scorers.applicability import has_expectation
-from evaluations.mlflow.scorers.binding import NOT_APPLICABLE, SCORER_TIMEOUT_SECONDS
+from evaluations.mlflow.scorers.binding import NOT_APPLICABLE, SCORER_TIMEOUT_SECONDS, WrappedScorer
 from evaluations.mlflow.scorers.judge_llm import judge_model
 
 
-def build_conversation_expected_facts_scorers(config: MlflowEvaluationConfig) -> list[Scorer]:
+def build_conversation_expected_facts_scorers(config: MlflowEvaluationConfig) -> list[WrappedScorer]:
     """Build the `conversation_expected_facts` scorer(s), if enabled.
 
     Judges the full multi-turn conversation (every agent reply) against the record's expected
@@ -67,10 +67,12 @@ def build_conversation_expected_facts_scorers(config: MlflowEvaluationConfig) ->
         )
         return str(feedback.value)
 
-    return [conversation_expected_facts]
+    # Gates inline in the scorer body (see the module docstring), so it carries no separate
+    # applicability gate.
+    return [WrappedScorer(scorer=conversation_expected_facts, applicability_gate_representation=None)]
 
 
-def build_conversation_guidelines_scorers(config: MlflowEvaluationConfig) -> list[Scorer]:
+def build_conversation_guidelines_scorers(config: MlflowEvaluationConfig) -> list[WrappedScorer]:
     """Build the `conversation_guidelines` scorer(s), if enabled.
 
     Judges the full multi-turn conversation (every user turn and every agent reply) against
@@ -116,4 +118,6 @@ def build_conversation_guidelines_scorers(config: MlflowEvaluationConfig) -> lis
         )
         return str(feedback.value)
 
-    return [conversation_guidelines]
+    # Gates inline in the scorer body (see the module docstring), so it carries no separate
+    # applicability gate.
+    return [WrappedScorer(scorer=conversation_guidelines, applicability_gate_representation=None)]

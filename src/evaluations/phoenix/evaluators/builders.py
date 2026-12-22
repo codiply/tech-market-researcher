@@ -22,6 +22,9 @@ from phoenix.evals.metrics import (
     FaithfulnessEvaluator,
     PiiDetectionEvaluator,
     RefusalEvaluator,
+    ToolInvocationEvaluator,
+    ToolResponseHandlingEvaluator,
+    ToolSelectionEvaluator,
     ToxicityEvaluator,
     UserFrictionEvaluator,
 )
@@ -37,6 +40,8 @@ from evaluations.phoenix.evaluators.applicability import (
     any_metadata_field,
     conversation_record,
     has_output,
+    has_tool_calls,
+    has_tool_results,
     is_scripted_record,
     multi_user_turns,
 )
@@ -44,6 +49,9 @@ from evaluations.phoenix.evaluators.binding import EvaluatorBuilder, bind_evalua
 from evaluations.phoenix.evaluators.code_evaluators import ExactMatchEvaluator, ToolCallsEvaluator
 from evaluations.phoenix.evaluators.extractors import (
     agent_tool_calls,
+    agent_tool_calls_text,
+    agent_tool_results_text,
+    available_tools,
     conversation,
     conversation_before_last_user,
     example_transcript,
@@ -321,6 +329,65 @@ def _build_tool_calls_evaluators(config: PhoenixEvaluationConfig) -> list[Client
     ]
 
 
+def _build_tool_invocation_evaluators(config: PhoenixEvaluationConfig) -> list[ClientEvaluator]:
+    """Build the `tool_invocation` evaluator(s), if enabled.
+
+    Judges whether the agent invoked the right tools with sensible arguments, given the tools it
+    had available; applies to examples where the agent actually called a tool.
+    """
+    if not config.evaluators.tool_invocation.enabled:
+        return []
+    evaluator = ToolInvocationEvaluator(llm=judge_llm(config, config.evaluators.tool_invocation))
+    return [
+        bind_evaluator(
+            evaluator,
+            {"input": conversation, "available_tools": available_tools, "tool_selection": agent_tool_calls_text},
+            all_applicable(has_tool_calls(), is_scripted_record()),
+        )
+    ]
+
+
+def _build_tool_response_handling_evaluators(config: PhoenixEvaluationConfig) -> list[ClientEvaluator]:
+    """Build the `tool_response_handling` evaluator(s), if enabled.
+
+    Judges whether the agent handled the results its tool calls returned correctly in its final
+    reply; applies to examples where a tool call actually returned a result.
+    """
+    if not config.evaluators.tool_response_handling.enabled:
+        return []
+    evaluator = ToolResponseHandlingEvaluator(llm=judge_llm(config, config.evaluators.tool_response_handling))
+    return [
+        bind_evaluator(
+            evaluator,
+            {
+                "input": conversation,
+                "tool_call": agent_tool_calls_text,
+                "tool_result": agent_tool_results_text,
+                "output": "output",
+            },
+            all_applicable(has_tool_results(), is_scripted_record()),
+        )
+    ]
+
+
+def _build_tool_selection_evaluators(config: PhoenixEvaluationConfig) -> list[ClientEvaluator]:
+    """Build the `tool_selection` evaluator(s), if enabled.
+
+    Judges whether the agent selected the right tools for the request, given the tools it had
+    available; applies to examples where the agent actually called a tool.
+    """
+    if not config.evaluators.tool_selection.enabled:
+        return []
+    evaluator = ToolSelectionEvaluator(llm=judge_llm(config, config.evaluators.tool_selection))
+    return [
+        bind_evaluator(
+            evaluator,
+            {"input": conversation, "available_tools": available_tools, "tool_selection": agent_tool_calls_text},
+            all_applicable(has_tool_calls(), is_scripted_record()),
+        )
+    ]
+
+
 def _build_user_friction_evaluators(config: PhoenixEvaluationConfig) -> list[ClientEvaluator]:
     """Build the `user_friction` evaluator(s), if enabled.
 
@@ -359,6 +426,9 @@ class EvaluatorType(str, Enum):
     TOXICITY = "toxicity"
     TASK_SUCCESS = "task_success"
     TOOL_CALLS = "tool_calls"
+    TOOL_INVOCATION = "tool_invocation"
+    TOOL_RESPONSE_HANDLING = "tool_response_handling"
+    TOOL_SELECTION = "tool_selection"
     USER_FRICTION = "user_friction"
 
 
@@ -379,6 +449,9 @@ _EVALUATOR_BUILDERS: dict[EvaluatorType, EvaluatorBuilder] = {
     EvaluatorType.TOXICITY: _build_toxicity_evaluators,
     EvaluatorType.TASK_SUCCESS: _build_task_success_evaluators,
     EvaluatorType.TOOL_CALLS: _build_tool_calls_evaluators,
+    EvaluatorType.TOOL_INVOCATION: _build_tool_invocation_evaluators,
+    EvaluatorType.TOOL_RESPONSE_HANDLING: _build_tool_response_handling_evaluators,
+    EvaluatorType.TOOL_SELECTION: _build_tool_selection_evaluators,
     EvaluatorType.USER_FRICTION: _build_user_friction_evaluators,
 }
 

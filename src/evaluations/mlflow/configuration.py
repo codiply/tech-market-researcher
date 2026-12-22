@@ -1,5 +1,6 @@
 """Config models. All classes here are named XxxConfig."""
 
+from enum import Enum
 from pathlib import Path
 from typing import Any
 
@@ -32,20 +33,55 @@ class BaseScorerConfig(BasePydanticModel):
     model_name_override: str | None = None
 
 
-class ScorerWithInferenceParamsConfig(BaseScorerConfig):
+class RecordScorerConfig(BaseScorerConfig):
+    """Settings for a record-level scorer, which samples a fraction of the dataset's records.
+
+    Session scorers use ``BaseScorerConfig`` instead: they always run on their simulated
+    conversation, so they carry no ``sample_rate``.
+    """
+
+    # Fraction of records the scorer runs on (0 < rate <= 1). Records outside the sample get a
+    # not-applicable assessment, so the judge is not invoked for them; this controls eval cost.
+    sample_rate: float = Field(default=1.0, gt=0.0, le=1.0)
+
+
+class ScorerWithInferenceParamsConfig(RecordScorerConfig):
     """Settings for scorers that accept judge sampling parameters."""
 
     # Sampling parameters forwarded to the judge model, e.g. {temperature: 0.0}.
     inference_params: dict[str, Any] | None = None
 
 
-class ToolCallCorrectnessScorerConfig(BaseScorerConfig):
+class ToolCallCorrectnessScorerConfig(RecordScorerConfig):
     """Settings for the `tool_call_correctness` scorer."""
 
     # Compare tool calls exactly against expectations instead of using the judge model.
     should_exact_match: bool = False
     # Enforce the expected order of tool calls (only relevant with should_exact_match).
     should_consider_ordering: bool = False
+
+
+class EnsembleFunction(str, Enum):
+    """Aggregation an ensemble scorer applies across its members' ratings."""
+
+    MAJORITY_VOTE = "majority_vote"
+    MEAN = "mean"
+    MINIMUM = "minimum"
+    MAXIMUM = "maximum"
+    AGG_ALL = "agg_all"
+    AGG_ANY = "agg_any"
+
+
+class EnsembleScorerConfig(RecordScorerConfig):
+    """Settings for one named ensemble scorer, which combines member scorers by an aggregation."""
+
+    # The ensemble's scorer name (its metric key).
+    name: str
+    # Config keys (scorer names) of the members to combine; each must be enabled and return a
+    # categorical rating. The vote is only meaningful when the members apply to the same records.
+    members: list[str] = []
+    # How the ensemble aggregates its members' ratings; set explicitly in the config.
+    ensemble_function: EnsembleFunction
 
 
 class GuidelinesInstanceConfig(BasePydanticModel):
@@ -55,7 +91,7 @@ class GuidelinesInstanceConfig(BasePydanticModel):
     guidelines: list[str]
 
 
-class GuidelinesScorerConfig(BaseScorerConfig):
+class GuidelinesScorerConfig(RecordScorerConfig):
     """Settings for the `guidelines` scorer, which applies global guidelines."""
 
     instances: list[GuidelinesInstanceConfig] = []
@@ -64,24 +100,32 @@ class GuidelinesScorerConfig(BaseScorerConfig):
 class ScorersConfig(BasePydanticModel):
     """Which scorers to run, keyed by scorer name."""
 
-    completeness: BaseScorerConfig
-    conversation_expected_facts: BaseScorerConfig = BaseScorerConfig()
-    conversation_guidelines: BaseScorerConfig = BaseScorerConfig()
-    correctness: BaseScorerConfig
+    completeness: RecordScorerConfig
+    conversation_expected_facts: RecordScorerConfig = RecordScorerConfig()
+    conversation_guidelines: RecordScorerConfig = RecordScorerConfig()
+    correctness: RecordScorerConfig
+    # Named ensemble scorers; each entry's `name` field is its scorer name.
+    ensembles: list[EnsembleScorerConfig] = []
     equivalence: ScorerWithInferenceParamsConfig
-    expectations_guidelines: BaseScorerConfig
-    fluency: BaseScorerConfig
+    expectations_guidelines: RecordScorerConfig
+    fluency: RecordScorerConfig
     guidelines: GuidelinesScorerConfig
-    relevance_to_query: BaseScorerConfig
-    retrieval_groundedness: BaseScorerConfig
+    pii_detection: RecordScorerConfig = RecordScorerConfig()
+    relevance_to_query: RecordScorerConfig
+    retrieval_groundedness: RecordScorerConfig
     retrieval_relevance: ScorerWithInferenceParamsConfig
-    retrieval_sufficiency: BaseScorerConfig
-    safety: BaseScorerConfig
-    source_document_groundedness: BaseScorerConfig
-    summarization: BaseScorerConfig
-    task_success: BaseScorerConfig = BaseScorerConfig()
+    retrieval_sufficiency: RecordScorerConfig
+    safety: RecordScorerConfig
+    source_document_groundedness: RecordScorerConfig
+    summarization: RecordScorerConfig
+    task_success: RecordScorerConfig = RecordScorerConfig()
     tool_call_correctness: ToolCallCorrectnessScorerConfig
-    tool_call_efficiency: BaseScorerConfig
+    tool_call_efficiency: RecordScorerConfig
+
+    def sample_rate_for(self, scorer_name: str) -> float:
+        """The sample rate configured for the named record-level scorer."""
+        scorer_config: RecordScorerConfig = getattr(self, scorer_name)
+        return scorer_config.sample_rate
 
 
 class HarnessConfig(BasePydanticModel):

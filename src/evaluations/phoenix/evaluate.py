@@ -34,8 +34,9 @@ async def _predict_fn_for(agent: TechMarketResearcherAgent, example_input: Mappi
     """Run the example's turns as one agent session and return the conversation result.
 
     The result is ``{"response": <final reply>, "conversation": [<role, content> ...],
-    "tool_calls": [{"name", "arguments"} ...]}``; the evaluators read all three (see the field
-    convention in evaluations/phoenix/evaluators/).
+    "tool_calls": [{"name", "arguments"} ...], "tool_results": [{"name", "result"} ...]}``; the
+    evaluators read these (see the field convention in evaluations/phoenix/evaluators/). The
+    harness adds the agent's ``available_tools`` description on top (see ``task`` below).
     """
     return await run_conversation(agent, example_input)
 
@@ -238,10 +239,15 @@ def phoenix_evaluate(params: PhoenixEvaluateParams) -> None:
             if is_goal_record(input):
                 # Reached only for goal examples, which require a simulator (validated above).
                 assert simulator is not None
-                return await simulate_conversation(
+                result = await simulate_conversation(
                     agent, input, resolve_max_turns(metadata, simulator.max_turns), simulator.user_model_name
                 )
-            return await _predict_fn_for(agent, input)
+            else:
+                result = await _predict_fn_for(agent, input)
+            # The tool evaluators judge the agent's calls against the tools it had; the agent
+            # exposes them as a rendered description, identical for every example.
+            result["available_tools"] = agent.available_tools or ""
+            return result
 
         async with agent:
             ran_experiment = await client.experiments.run_experiment(
