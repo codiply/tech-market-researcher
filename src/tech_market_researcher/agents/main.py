@@ -178,7 +178,8 @@ async def _build_deep_agent(
         system_prompt=config.supervisor.system_prompt,
         tools=capability_toolset.flattened_tools(),
         middleware=middleware_container.middleware_list,
-        subagents=build_subagents(config, config.supervisor.subagents, capability_toolset, model) or None,
+        subagents=build_subagents(config, config.supervisor.subagents, capability_toolset, model, middleware_container)
+        or None,
         context_schema=AgentRuntimeContext,
         checkpointer=checkpointer,
         skills=skills or None,

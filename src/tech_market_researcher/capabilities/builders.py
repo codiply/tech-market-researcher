@@ -2,7 +2,7 @@
 
 import json
 import logging
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import datetime, timezone
 from typing import Any
 
@@ -162,15 +162,36 @@ def build_code_interpreter_middleware(
     )
 
 
+# Produces the middlewares to attach to one subagent's stack; see
+# MiddlewareContainer.subagent_middleware_factory.
+SubagentMiddlewareFactory = Callable[[], list[AgentMiddleware[Any, Any, Any]]]
+
+
 class MiddlewareContainer(BasePydanticModel):
-    """The middleware stack built for the agent, plus the rubric text it grades responses
-    against (None when the rubric gate is off)."""
+    """The middleware stack built for the agent, the research budget middleware (None when
+    no budget cap is set), and the rubric text it grades responses against (None when the
+    rubric gate is off)."""
 
     # AgentMiddleware is not a pydantic-compatible type, so skip schema generation for it.
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
     middleware_list: list[AgentMiddleware[Any, Any, Any]]
+    research_budget: ResearchBudgetMiddleware | None = None
     rubric: str | None = None
+
+    def subagent_middleware_factory(self) -> SubagentMiddlewareFactory:
+        """Return a factory producing the middlewares to attach to a subagent's stack.
+
+        The container owns this decision, so callers building subagents never name a concrete
+        middleware. The factory is called once per subagent: a middleware carrying per-graph
+        state must return a fresh instance on each call, while a stateless one may return a
+        single shared instance (like the research budget variant, which only holds the
+        supervisor's shared counters).
+        """
+        if self.research_budget is None:
+            return lambda: []
+        variant = self.research_budget.as_subagent_middleware()
+        return lambda: [variant]
 
 
 def build_middleware_list(config: ApplicationConfig, capability_toolset: CapabilityToolset) -> MiddlewareContainer:
@@ -187,19 +208,23 @@ def build_middleware_list(config: ApplicationConfig, capability_toolset: Capabil
     ):
         middleware_list.append(middleware)
     rubric: str | None = None
+    research_budget: ResearchBudgetMiddleware | None = None
     if supervisor.rubric.enabled:
         if middleware := _build_research_budget_middleware(supervisor.rubric):
             middleware_list.append(middleware)
+            research_budget = middleware
         middleware_list.append(_build_rubric_middleware(supervisor.rubric, config))
         rubric = _build_rubric_text(supervisor.rubric)
-    return MiddlewareContainer(middleware_list=middleware_list, rubric=rubric)
+    return MiddlewareContainer(middleware_list=middleware_list, research_budget=research_budget, rubric=rubric)
 
 
-def _build_research_budget_middleware(rubric: RubricConfig) -> AgentMiddleware[Any, Any, Any] | None:
+def _build_research_budget_middleware(rubric: RubricConfig) -> ResearchBudgetMiddleware | None:
     """Build the research budget middleware, or None when no budget cap is set.
 
     The budget bounds the web_search calls and the distinct sites fetched while working on one
-    response, so rubric-graded hard questions cannot run unbounded research.
+    response, so rubric-graded hard questions cannot run unbounded research. The same budget is
+    enforced inside subagents through their middleware variants, so delegating research to a
+    subagent does not bypass it.
     """
     if rubric.max_searches is None and rubric.max_sites is None:
         return None
@@ -261,6 +286,7 @@ def build_subagents(
     subagent_configs: Sequence[SubagentConfig],
     capability_toolset: CapabilityToolset,
     default_model: BaseChatModel,
+    middleware_container: MiddlewareContainer,
 ) -> list[SubAgent]:
     """Build the deepagents subagent specs from the supervisor's subagents config.
 
@@ -268,49 +294,70 @@ def build_subagents(
     unknown or disabled tool name fails the agent build. A subagent that configures its own
     model runs on it; otherwise it inherits the supervisor's model. A subagent with a
     `response_format` returns its result to the supervisor as JSON conforming to the schema,
-    instead of free text.
+    instead of free text. The middlewares the container's factory produces are attached to
+    each spec, so subagent behavior stays consistent with the supervisor's stack.
     """
+    make_subagent_middlewares = middleware_container.subagent_middleware_factory()
     tools_by_name = {tool.name: tool for capability in capability_toolset.tools for tool in capability.tools}
-    subagents: list[SubAgent] = []
-    for subagent in subagent_configs:
-        tools: list[BaseTool] = []
-        for tool_name in subagent.tools:
-            if tool_name not in tools_by_name:
-                msg = (
-                    f"subagent '{subagent.name}' references tool '{tool_name}', which is not in "
-                    "the capability toolset; check the tool name and that its capability is enabled"
-                )
-                raise ConfigurationError(msg)
-            tools.append(tools_by_name[tool_name])
-        model: BaseChatModel = default_model
-        logging_model_label = "inherited"
-        if subagent.model is not None:
-            model_connection = config.get_model_connection_details(subagent.model)
-            model = build_chat_model(model_connection)
-            logging_model_label = model_connection.qualified_model_name
-        spec: SubAgent = {
-            "name": subagent.name,
-            "description": subagent.description,
-            "system_prompt": subagent.system_prompt,
-            "tools": tools,
-            "model": model,
-        }
-        response_format = _subagent_response_format(subagent)
-        if response_format is not None:
-            spec["response_format"] = response_format
-        subagents.append(spec)
+    return [
+        _build_single_subagent(subagent, config, tools_by_name, default_model, make_subagent_middlewares)
+        for subagent in subagent_configs
+    ]
+
+
+def _build_single_subagent(
+    subagent: SubagentConfig,
+    config: ApplicationConfig,
+    tools_by_name: dict[str, BaseTool],
+    default_model: BaseChatModel,
+    make_subagent_middlewares: SubagentMiddlewareFactory,
+) -> SubAgent:
+    """Build one subagent's spec, resolving its tools, model, middlewares and response format."""
+    tools: list[BaseTool] = []
+    for tool_name in subagent.tools:
+        if tool_name not in tools_by_name:
+            msg = (
+                f"subagent '{subagent.name}' references tool '{tool_name}', which is not in "
+                "the capability toolset; check the tool name and that its capability is enabled"
+            )
+            raise ConfigurationError(msg)
+        tools.append(tools_by_name[tool_name])
+    model: BaseChatModel = default_model
+    logging_model_label = "inherited"
+    if subagent.model is not None:
+        model_connection = config.get_model_connection_details(subagent.model)
+        model = build_chat_model(model_connection)
+        logging_model_label = model_connection.qualified_model_name
+    spec: SubAgent = {
+        "name": subagent.name,
+        "description": subagent.description,
+        "system_prompt": subagent.system_prompt,
+        "tools": tools,
+        "model": model,
+    }
+    middlewares = make_subagent_middlewares()
+    if middlewares:
+        spec["middleware"] = middlewares
         logger.info(
-            "Configured subagent '%s' with model=%s, tools: %s, response format: %s",
+            "Applying middlewares to subagent '%s': %s",
             subagent.name,
-            logging_model_label,
-            [tool.name for tool in tools] or "none",
-            (
-                "structured: " + ", ".join(sorted(subagent.response_format["properties"]))
-                if subagent.response_format
-                else "free text"
-            ),
+            [type(m).__name__ for m in middlewares],
         )
-    return subagents
+    response_format = _subagent_response_format(subagent)
+    if response_format is not None:
+        spec["response_format"] = response_format
+    logger.info(
+        "Configured subagent '%s' with model=%s, tools: %s, response format: %s",
+        subagent.name,
+        logging_model_label,
+        [tool.name for tool in tools] or "none",
+        (
+            "structured: " + ", ".join(sorted(subagent.response_format["properties"]))
+            if subagent.response_format
+            else "free text"
+        ),
+    )
+    return spec
 
 
 WEBPAGE_INDEX_TOOL_NAME_PREFIX = "webpage"

@@ -26,6 +26,60 @@ SITE_BUDGET_EXHAUSTED_MESSAGE = (
 )
 
 
+class ResearchBudgetCounters:
+    """Per-thread search and site counters, shared by the supervisor's and its subagents'
+    budget middlewares so one response's budget covers delegated research as well.
+
+    Counters are keyed by thread id and guarded by a lock, so concurrent runs (e.g. parallel
+    evals) never see each other's budget.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._searches_used: dict[str, int] = {}
+        self._sites_fetched: dict[str, set[str]] = {}
+
+    def reset(self, thread_id: str) -> None:
+        """Zero the thread's counters at the start of a turn."""
+        with self._lock:
+            self._searches_used[thread_id] = 0
+            self._sites_fetched[thread_id] = set()
+
+    def discard(self, thread_id: str) -> None:
+        """Drop the thread's counters so they do not accumulate in long-running processes."""
+        with self._lock:
+            self._searches_used.pop(thread_id, None)
+            self._sites_fetched.pop(thread_id, None)
+
+    def try_search(self, thread_id: str, max_searches: int | None) -> bool:
+        """Consume one search from the budget; False when the budget is exhausted."""
+        if max_searches is None:
+            return True
+        with self._lock:
+            used = self._searches_used.get(thread_id, 0)
+            if used >= max_searches:
+                return False
+            self._searches_used[thread_id] = used + 1
+        return True
+
+    def try_site(self, thread_id: str, domain: str | None, max_sites: int | None) -> bool:
+        """Consume one distinct site from the budget; False when it is exhausted.
+
+        Refetching a site already counted does not consume additional budget; a URL without a
+        host is left to the tool itself to fail on.
+        """
+        if max_sites is None or domain is None:
+            return True
+        with self._lock:
+            sites = self._sites_fetched.setdefault(thread_id, set())
+            if domain in sites:
+                return True
+            if len(sites) >= max_sites:
+                return False
+            sites.add(domain)
+        return True
+
+
 class ResearchBudgetMiddleware(AgentMiddleware[Any, Any, Any]):
     """Rejects web_search and fetch_page calls once the per-response budget is spent.
 
@@ -34,29 +88,48 @@ class ResearchBudgetMiddleware(AgentMiddleware[Any, Any, Any]):
     returns a tool message telling the agent to finish with what it has, rather than raising.
     """
 
-    def __init__(self, max_searches: int | None, max_sites: int | None) -> None:
+    def __init__(
+        self,
+        max_searches: int | None,
+        max_sites: int | None,
+        counters: ResearchBudgetCounters | None = None,
+        owns_lifecycle: bool = True,
+    ) -> None:
         self._max_searches = max_searches
         self._max_sites = max_sites
-        # Counters are keyed by thread id and guarded by a lock, so concurrent runs (e.g. parallel
-        # evals) never see each other's budget.
-        self._lock = threading.Lock()
-        self._searches_used: dict[str, int] = {}
-        self._sites_fetched: dict[str, set[str]] = {}
+        self._counters = counters if counters is not None else ResearchBudgetCounters()
+        # Only the supervisor's middleware resets and discards the counters; the subagent
+        # variants share them without touching their lifecycle.
+        self._owns_lifecycle = owns_lifecycle
+
+    def as_subagent_middleware(self) -> ResearchBudgetMiddleware:
+        """A middleware sharing these counters for a subagent's stack.
+
+        It enforces the same per-response budget on the subagent's web tool calls, but leaves
+        the reset and cleanup to the supervisor's middleware, whose before_agent and after_agent
+        would otherwise wipe the counters mid-turn.
+        """
+        return ResearchBudgetMiddleware(
+            self._max_searches,
+            self._max_sites,
+            counters=self._counters,
+            owns_lifecycle=False,
+        )
 
     def before_agent(self, state: Any, runtime: Any) -> None:
         """Reset the budget for the thread starting this turn."""
+        if not self._owns_lifecycle:
+            return
         thread_id: str = runtime.context.thread_id
-        with self._lock:
-            self._searches_used[thread_id] = 0
-            self._sites_fetched[thread_id] = set()
+        self._counters.reset(thread_id)
         logger.debug("Research budget reset for thread=%s", thread_id)
 
     def after_agent(self, state: Any, runtime: Any) -> None:
         """Drop the thread's counters so they do not accumulate in long-running processes."""
+        if not self._owns_lifecycle:
+            return
         thread_id: str = runtime.context.thread_id
-        with self._lock:
-            self._searches_used.pop(thread_id, None)
-            self._sites_fetched.pop(thread_id, None)
+        self._counters.discard(thread_id)
 
     def wrap_tool_call(
         self,
@@ -92,34 +165,18 @@ class ResearchBudgetMiddleware(AgentMiddleware[Any, Any, Any]):
         return None
 
     def _check_search(self, request: ToolCallRequest, thread_id: str) -> ToolMessage | None:
-        if self._max_searches is None:
+        if self._counters.try_search(thread_id, self._max_searches):
             return None
-        with self._lock:
-            used = self._searches_used.get(thread_id, 0)
-            if used >= self._max_searches:
-                logger.info("Research budget: rejecting a web_search call, search budget exhausted")
-                return self._refusal(request, SEARCH_BUDGET_EXHAUSTED_MESSAGE)
-            self._searches_used[thread_id] = used + 1
-        return None
+        logger.info("Research budget: rejecting a web_search call, search budget exhausted")
+        return self._refusal(request, SEARCH_BUDGET_EXHAUSTED_MESSAGE)
 
     def _check_site(self, request: ToolCallRequest, thread_id: str) -> ToolMessage | None:
-        if self._max_sites is None:
-            return None
         url = request.tool_call["args"].get("url", "")
         domain = domain_from_url(url) if isinstance(url, str) else None
-        # A URL without a host is left to the tool itself to fail on; refetching a site already
-        # counted does not consume additional budget.
-        if domain is None:
+        if self._counters.try_site(thread_id, domain, self._max_sites):
             return None
-        with self._lock:
-            sites = self._sites_fetched.setdefault(thread_id, set())
-            if domain in sites:
-                return None
-            if len(sites) >= self._max_sites:
-                logger.info("Research budget: rejecting a fetch_page call, site budget exhausted")
-                return self._refusal(request, SITE_BUDGET_EXHAUSTED_MESSAGE)
-            sites.add(domain)
-        return None
+        logger.info("Research budget: rejecting a fetch_page call, site budget exhausted")
+        return self._refusal(request, SITE_BUDGET_EXHAUSTED_MESSAGE)
 
     @staticmethod
     def _refusal(request: ToolCallRequest, message: str) -> ToolMessage:
