@@ -1,49 +1,50 @@
-# Goal-based benchmark records for simulated conversations.
-#
-# The MLflow evaluation runs each record through a conversation simulator: an
-# LLM-simulated user, driven by the goal and persona and steered by the
-# simulation guidelines, pursues the goal against the agent for up to the
-# record's max turns (or until the goal is achieved). Session-level scorers
-# judge the full conversation against the record's guidelines and expected
-# facts.
-- input:
-    goal: >-
-      Find out how permanent and contract salaries compare for a mid-level
-      Python engineer in the UK.
-    persona: >-
-      A career changer moving from finance into software, with no ML
-      background.
-    simulation_guidelines:
-      - "Ask one focused question per turn and follow up on the figures the agent gives."
-  max_turns: 5
-  guidelines:
-    - "The agent must base its answers on research performed against ITJobWatch, not on prior knowledge of the UK IT job market."
-    - "Every reply must be written in English."
-  expected_facts:
-    - "The conversation ends with a concrete comparison of permanent and contract pay."
-  tags:
-    capability_under_test: simulated_conversation
+records:
+  # Goal-based benchmark records for simulated conversations.
+  #
+  # The MLflow evaluation runs each record through a conversation simulator: an
+  # LLM-simulated user, driven by the goal and persona and steered by the
+  # simulation guidelines, pursues the goal against the agent for up to the
+  # record's max turns (or until the goal is achieved). Session-level scorers
+  # judge the full conversation against the record's guidelines and expected
+  # facts.
+  - input:
+      goal: >-
+        Find out how permanent and contract salaries compare for a mid-level
+        Python engineer in the UK.
+      persona: >-
+        A career changer moving from finance into software, with no ML
+        background.
+      simulation_guidelines:
+        - "Ask one focused question per turn and follow up on the figures the agent gives."
+    max_turns: 5
+    guidelines:
+      - "The agent must base its answers on research performed against ITJobWatch, not on prior knowledge of the UK IT job market."
+      - "Every reply must be written in English."
+    expected_facts:
+      - "The conversation ends with a concrete comparison of permanent and contract pay."
+    tags:
+      capability_under_test: simulated_conversation
 
-- input:
-    goal: >-
-      Work out whether a quantized 7B model is realistic for short text
-      summarization on a laptop without a dedicated GPU.
-    persona: >-
-      A developer evaluating local inference for a personal tool.
-    simulation_guidelines:
-      - "Prefer concrete numbers (memory usage, tokens per second) over qualitative answers."
-  max_turns: 4
-  guidelines:
-    - "The conversation must not contradict itself: later replies must not deny claims made in earlier replies."
-  tags:
-    capability_under_test: simulated_conversation
+  - input:
+      goal: >-
+        Work out whether a quantized 7B model is realistic for short text
+        summarization on a laptop without a dedicated GPU.
+      persona: >-
+        A developer evaluating local inference for a personal tool.
+      simulation_guidelines:
+        - "Prefer concrete numbers (memory usage, tokens per second) over qualitative answers."
+    max_turns: 4
+    guidelines:
+      - "The conversation must not contradict itself: later replies must not deny claims made in earlier replies."
+    tags:
+      capability_under_test: simulated_conversation
 
-- input:
-    goal: >-
-      Get a short answer on the main trade-offs between running a quantized
-      model locally and using a hosted cloud endpoint.
-  max_turns: 3
-  expected_facts:
-    - "The conversation ends with a trade-off covering both cost and latency."
-  tags:
-    capability_under_test: simulated_conversation
+  - input:
+      goal: >-
+        Get a short answer on the main trade-offs between running a quantized
+        model locally and using a hosted cloud endpoint.
+    max_turns: 3
+    expected_facts:
+      - "The conversation ends with a trade-off covering both cost and latency."
+    tags:
+      capability_under_test: simulated_conversation

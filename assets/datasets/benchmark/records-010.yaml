@@ -1,12 +1,13 @@
-- input:
-    messages:
-    - role: user
-      content: >-
-        Using the JavaScript interpreter, compute the sum of all the positive integers
-        below one million that are multiples of 3 or 5. In your response, give me only
-        the number and nothing else.
-  expected_response: "233333166668"
-  expected_tool_calls:
-  - name: eval
-  tags:
-    capability_under_test: eval
+records:
+  - input:
+      messages:
+      - role: user
+        content: >-
+          Using the JavaScript interpreter, compute the sum of all the positive integers
+          below one million that are multiples of 3 or 5. In your response, give me only
+          the number and nothing else.
+    expected_response: "233333166668"
+    expected_tool_calls:
+    - name: eval
+    tags:
+      capability_under_test: eval

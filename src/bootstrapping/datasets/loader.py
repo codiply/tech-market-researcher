@@ -46,7 +46,7 @@ def load_datasets(names: list[str], dump_rendered: bool = False) -> list[Dataset
     """Load every record from the named dataset folders.
 
     Names are folder names relative to assets/datasets/; each file in a folder
-    may hold a list of records. Disabled records are skipped. With
+    must contain a mapping with a ``records`` list. Disabled records are skipped. With
     dump_rendered, rendered Jinja templates are written to .debug/datasets/.
     """
     records: list[DatasetRecord] = []
@@ -69,11 +69,11 @@ def load_datasets(names: list[str], dump_rendered: bool = False) -> list[Dataset
                     dump_path.write_text(text, encoding="utf-8")
                     logger.info("Dumped rendered dataset template to '%s'.", dump_path)
             raw = yaml.safe_load(text)
-            if not isinstance(raw, list):
-                raise BootstrapError(f"Dataset file '{path}' must contain a list of records.")
+            if not isinstance(raw, dict) or not isinstance(raw.get("records"), list):
+                raise BootstrapError(f"Dataset file '{path}' must contain a mapping with a 'records' list.")
             stem = path.name.removesuffix(".jinja").removesuffix(".yaml")
-            width = len(str(len(raw)))
-            for index, entry in enumerate(raw, start=1):
+            width = len(str(len(raw["records"])))
+            for index, entry in enumerate(raw["records"], start=1):
                 entry["unique_id"] = f"{name}/{stem}/{index:0{width}d}"
                 record = DatasetRecord.model_validate(entry)
                 if not record.disabled:

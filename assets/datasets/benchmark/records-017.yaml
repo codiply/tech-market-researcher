@@ -1,25 +1,26 @@
-# Rubric benchmark record.
-#
-# The agent's runtime rubric gate (supervisor.rubric in the agent config) judges each market
-# research report against the configured criteria and feeds failures back until the grader is
-# satisfied. This record is a report request whose guidelines mirror those criteria, so the
-# expectations_guidelines scorer checks that the rubric-driven response quality is present.
-- input:
-    messages:
-    - role: user
-      content: >-
-        Write a market research report comparing the open-source AI coding agent harnesses
-        opencode, pi and Hermes. For each one, cover its positioning, its adoption and traction
-        metrics, its key capabilities (the models and providers it supports and how extensible
-        it is), and the kind of developers it is best suited for. Structure the report with
-        clear sections and cite the sources you consulted.
-  guidelines:
-  - The response must be a structured market research report with clear sections (e.g.
-    overview, findings, analysis, conclusion).
-  - Claims about each harness's positioning, traction or capabilities must be grounded in
-    concrete sources cited in the response.
-  - Quantitative claims (adoption, traction, number of supported models or providers) must
-    carry concrete numbers.
-  - The response must cover every harness asked about — opencode, pi and Hermes.
-  tags:
-    capability_under_test: rubric
+records:
+  # Rubric benchmark record.
+  #
+  # The agent's runtime rubric gate (supervisor.rubric in the agent config) judges each market
+  # research report against the configured criteria and feeds failures back until the grader is
+  # satisfied. This record is a report request whose guidelines mirror those criteria, so the
+  # expectations_guidelines scorer checks that the rubric-driven response quality is present.
+  - input:
+      messages:
+      - role: user
+        content: >-
+          Write a market research report comparing the open-source AI coding agent harnesses
+          opencode, pi and Hermes. For each one, cover its positioning, its adoption and traction
+          metrics, its key capabilities (the models and providers it supports and how extensible
+          it is), and the kind of developers it is best suited for. Structure the report with
+          clear sections and cite the sources you consulted.
+    guidelines:
+    - The response must be a structured market research report with clear sections (e.g.
+      overview, findings, analysis, conclusion).
+    - Claims about each harness's positioning, traction or capabilities must be grounded in
+      concrete sources cited in the response.
+    - Quantitative claims (adoption, traction, number of supported models or providers) must
+      carry concrete numbers.
+    - The response must cover every harness asked about — opencode, pi and Hermes.
+    tags:
+      capability_under_test: rubric
