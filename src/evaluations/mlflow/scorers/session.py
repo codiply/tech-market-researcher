@@ -37,7 +37,7 @@ from evaluations.mlflow.scorers.applicability import (
 )
 from evaluations.mlflow.scorers.binding import SCORER_TIMEOUT_SECONDS, WrappedScorer, wrap_session_scorer
 from evaluations.mlflow.scorers.builders import ScorerGroup, _build_filtered_scorers_list
-from evaluations.mlflow.scorers.judge_llm import judge_model
+from evaluations.mlflow.scorers.judge_llm import constrain_judge_response_schema, judge_model
 from tech_market_researcher.core.constants import ASSISTANT_ROLE, ROLE_KEY, USER_ROLE
 
 # A session scorers builder builds the scorers for a session scorer type from the config,
@@ -214,7 +214,8 @@ def _build_session_expected_facts_scorers(config: MlflowEvaluationConfig) -> lis
             name="session_expected_facts",
             model=judge_model(config, scorer_config),
         )
-        return str(feedback.value)
+        # Return the Feedback so the rationale is recorded (see judge_llm.custom_judge_scorer).
+        return feedback
 
     return [wrap_session_scorer(session_expected_facts, _session_expectation_applicable("expected_facts"))]
 
@@ -256,7 +257,8 @@ def _build_session_guidelines_scorers(config: MlflowEvaluationConfig) -> list[Wr
             name="session_guidelines",
             model=judge_model(config, scorer_config),
         )
-        return str(feedback.value)
+        # Return the Feedback so the rationale is recorded (see judge_llm.custom_judge_scorer).
+        return feedback
 
     return [wrap_session_scorer(session_guidelines, _session_expectation_applicable("guidelines"))]
 
@@ -296,6 +298,7 @@ if set(_SCORERS_BUILDERS) != set(SessionScorerType):
 
 def build_session_scorers_list(config: MlflowEvaluationConfig, scorer_filters: Sequence[str] = ()) -> list[Scorer]:
     """Build the session scorers enabled in the config and matching the filters, if any."""
+    constrain_judge_response_schema()
     return [
         bound.scorer
         for bound in _build_filtered_scorers_list(

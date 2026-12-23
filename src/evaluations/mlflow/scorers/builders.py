@@ -1,10 +1,12 @@
 """Builds the list of MLflow scorers from the evaluation config."""
 
 import logging
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from enum import Enum
 from typing import Any, NamedTuple
 
+from mlflow.entities import Feedback
 from mlflow.genai.scorers import (
     Completeness,
     Correctness,
@@ -12,7 +14,6 @@ from mlflow.genai.scorers import (
     ExpectationsGuidelines,
     Fluency,
     Guidelines,
-    PIIDetection,
     RelevanceToQuery,
     RetrievalGroundedness,
     RetrievalRelevance,
@@ -22,26 +23,40 @@ from mlflow.genai.scorers import (
     Summarization,
     ToolCallCorrectness,
     ToolCallEfficiency,
-    make_scorer_ensemble,
     scorer,
 )
+from mlflow.genai.scorers.ensemble import BUILTIN_ENSEMBLES
 from mlflow.genai.utils.trace_utils import parse_outputs_to_str
 
 from evaluations.common.fields import get_field_list
 from evaluations.common.filtering import matches_any_pattern
-from evaluations.mlflow.configuration import MlflowEvaluationConfig, ScorersConfig
+from evaluations.mlflow.configuration import EnsembleScorerConfig, MlflowEvaluationConfig, ScorersConfig
 from evaluations.mlflow.scorers.applicability import (
     always_applicable,
     any_expectation,
     judge_applicable,
     requires_retriever,
+    requires_retriever_and_any_expectation,
 )
-from evaluations.mlflow.scorers.binding import SCORER_TIMEOUT_SECONDS, WrappedScorer, sample_scorer, wrap_scorer
+from evaluations.mlflow.scorers.binding import (
+    NOT_APPLICABLE,
+    SCORER_TIMEOUT_SECONDS,
+    WrappedScorer,
+    sample_scorer,
+    wrap_scorer,
+)
 from evaluations.mlflow.scorers.conversation import (
     build_conversation_expected_facts_scorers,
     build_conversation_guidelines_scorers,
 )
-from evaluations.mlflow.scorers.judge_llm import JudgeContext, custom_judge_scorer, default_judge_model, judge_model
+from evaluations.mlflow.scorers.judge_llm import (
+    JudgeContext,
+    constrain_judge_response_schema,
+    custom_judge_scorer,
+    default_judge_model,
+    judge_model,
+)
+from evaluations.mlflow.scorers.pii import pii_detection
 from tech_market_researcher.core.collection_utils import find_duplicates
 
 logger = logging.getLogger(__name__)
@@ -122,14 +137,69 @@ def _build_correctness_scorers(config: MlflowEvaluationConfig) -> list[WrappedSc
     ]
 
 
+def _collapse_member_value(result: Any) -> Any:
+    """Reduce one ensemble member's result to a single votable value, or ``None``.
+
+    The retrieval scorers return one ``Feedback`` per retrieved chunk (a list), which
+    MLflow's ``make_scorer_ensemble`` rejects; collapse such a list into a majority vote
+    over its feedback values. Error and empty feedbacks are skipped; a result without any
+    votable value collapses to ``None`` so the member contributes no vote.
+    """
+    if result is None:
+        return None
+    if isinstance(result, list):
+        values = [
+            str(feedback.value)
+            for feedback in result
+            if isinstance(feedback, Feedback) and feedback.error is None and feedback.value not in (None, "")
+        ]
+        if not values:
+            return None
+        counts = Counter(values)
+        top = max(counts.values())
+        # Deterministic tie-break, mirroring MLflow's majority_vote.
+        return min((value for value, count in counts.items() if count == top), key=str)
+    if isinstance(result, Feedback):
+        return None if result.error is not None else result.value
+    return result
+
+
+def _make_ensemble_scorer(ensemble_config: EnsembleScorerConfig, members: list[WrappedScorer]) -> Scorer:
+    """Build the ensemble scorer that aggregates its members' collapsed values.
+
+    Unlike MLflow's ``make_scorer_ensemble``, a member that is not applicable for a record
+    (``not_applicable``) or produced no value is skipped instead of being fatal, so members
+    with differing applicability gates can share an ensemble; the vote runs over the
+    members that apply. The scorer carries the project's timeout policy.
+    """
+    aggregate: Callable[[list[Any]], Feedback] = BUILTIN_ENSEMBLES[ensemble_config.ensemble_function.value]
+    description = f"Combines {', '.join(ensemble_config.members)} with {ensemble_config.ensemble_function.value}."
+
+    @scorer(name=ensemble_config.name, description=description, timeout=SCORER_TIMEOUT_SECONDS)
+    def ensemble_scorer(inputs=None, outputs=None, expectations=None, trace=None):
+        votes = []
+        for member in members:
+            value = _collapse_member_value(
+                member.scorer.run(inputs=inputs, outputs=outputs, expectations=expectations, trace=trace)
+            )
+            if value is None or value == NOT_APPLICABLE:
+                continue
+            votes.append(value)
+        if not votes:
+            return NOT_APPLICABLE
+        return aggregate(votes)
+
+    return ensemble_scorer
+
+
 def _build_ensemble_scorers(config: MlflowEvaluationConfig, scorer_filters: Sequence[str]) -> list[Scorer]:
     """Build the named ensemble scorers enabled in the config and matching the filters.
 
     Each entry of ``config.scorers.ensembles`` is a scorer named by its ``name`` field; it combines
     its member scorers (fixed scorer names) by an aggregation function. Every member must be a
-    known, enabled scorer, and the vote is only meaningful when the members apply to the same
-    records (a member that a record is not applicable for casts its ``not_applicable`` value), so
-    members with differing applicability are rejected at startup.
+    known, enabled scorer. Members whose applicability gates differ are allowed: a member a
+    record is not applicable for casts its ``not_applicable`` value, which the vote skips, so
+    the vote runs over the members that apply to the record (the mismatch is logged).
     """
     scorers: list[Scorer] = []
     for ensemble_config in config.scorers.ensembles:
@@ -158,19 +228,16 @@ def _build_ensemble_scorers(config: MlflowEvaluationConfig, scorer_filters: Sequ
             members.extend(member_scorers)
         gates = {member.applicability_gate_representation for member in members}
         if len(gates) > 1:
-            raise ValueError(
-                f"The {ensemble_name!r} ensemble scorer's members do not all apply to the same "
-                f"records (applicability gates: {sorted(str(gate) for gate in gates)}); the vote is "
-                "only meaningful when every member applies to the same records."
+            logger.warning(
+                "The %r ensemble scorer's members have differing applicability gates (%s); "
+                "the vote runs over the members that apply to each record.",
+                ensemble_name,
+                ", ".join(sorted(str(gate) for gate in gates)),
             )
         logger.info(
             "Building the %r ensemble scorer from members: %s.", ensemble_name, ", ".join(ensemble_config.members)
         )
-        ensemble_scorer: Scorer = make_scorer_ensemble(
-            name=ensemble_name,
-            scorers=[member.scorer for member in members],
-            ensemble_fn=ensemble_config.ensemble_function.value,
-        )
+        ensemble_scorer: Scorer = _make_ensemble_scorer(ensemble_config, members)
         if ensemble_config.sample_rate < 1.0:
             ensemble_scorer = sample_scorer(ensemble_scorer, ensemble_config.sample_rate)
         scorers.append(ensemble_scorer)
@@ -262,11 +329,12 @@ def _build_pii_detection_scorers(config: MlflowEvaluationConfig) -> list[Wrapped
 
     A deterministic, regex-based privacy guardrail: it answers ``no`` when the output contains
     personally identifiable information (the output fails the privacy check) and ``yes`` when
-    the output is clean.
+    the output is clean. The project's own patterns (see ``scorers/pii.py``) replace MLflow's
+    built-in, whose phone patterns flag phone-shaped numbers in technical content.
     """
     if not config.scorers.pii_detection.enabled:
         return []
-    return [wrap_scorer(PIIDetection(timeout=SCORER_TIMEOUT_SECONDS), always_applicable)]
+    return [wrap_scorer(pii_detection, always_applicable)]
 
 
 def _build_relevance_to_query_scorers(config: MlflowEvaluationConfig) -> list[WrappedScorer]:
@@ -360,7 +428,9 @@ def _build_retrieval_sufficiency_scorers(config: MlflowEvaluationConfig) -> list
                 model=judge_model(config, config.scorers.retrieval_sufficiency),
                 timeout=SCORER_TIMEOUT_SECONDS,
             ),
-            requires_retriever,
+            # The scorer judges the retrieved context against the record's expected facts or
+            # response; without one it would judge against an empty reference and fail.
+            requires_retriever_and_any_expectation("expected_response", "expected_facts"),
         )
     ]
 
@@ -575,6 +645,7 @@ def build_scorers_list(config: MlflowEvaluationConfig, scorer_filters: Sequence[
     ``config.scorers.ensembles``; the filters apply to both groups by scorer name. Ensemble
     names must be unique and must not collide with the fixed scorer names.
     """
+    constrain_judge_response_schema()
     scorers: list[Scorer] = [
         bound.scorer
         for bound in _build_filtered_scorers_list(

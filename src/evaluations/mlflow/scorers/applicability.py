@@ -67,6 +67,22 @@ def _requires_retriever(trace=None, **_kwargs: Any) -> bool:
 requires_retriever = ApplicabilityGate(gate_name="retriever", applicability_function=_requires_retriever)
 
 
+def requires_retriever_and_any_expectation(*fields: str) -> ApplicabilityGate:
+    """Return a gate that is true only when the trace has a RETRIEVER span and any expectation field is present.
+
+    Retrieval scorers that judge the retrieved context against the record's expectations need
+    both; without an expectation field they would judge against an empty reference and fail.
+    """
+
+    def applicable(trace=None, expectations=None, **_kwargs: Any) -> bool:
+        return _requires_retriever(trace=trace) and any(has_expectation(expectations, field) for field in fields)
+
+    return ApplicabilityGate(
+        gate_name="retriever+any:" + ",".join(sorted(fields)),
+        applicability_function=applicable,
+    )
+
+
 def judge_applicable(question: str, model: str) -> ApplicabilityGate:
     """Return an applicability gate that asks the judge model whether the record is applicable.
 

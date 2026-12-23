@@ -65,7 +65,8 @@ def build_conversation_expected_facts_scorers(config: MlflowEvaluationConfig) ->
             name="conversation_expected_facts",
             model=judge_model(config, scorer_config),
         )
-        return str(feedback.value)
+        # Return the Feedback so the rationale is recorded (see judge_llm.custom_judge_scorer).
+        return feedback
 
     # Gates inline in the scorer body (see the module docstring), so it carries no separate
     # applicability gate.
@@ -116,7 +117,8 @@ def build_conversation_guidelines_scorers(config: MlflowEvaluationConfig) -> lis
             name="conversation_guidelines",
             model=judge_model(config, scorer_config),
         )
-        return str(feedback.value)
+        # Return the Feedback so the rationale is recorded (see judge_llm.custom_judge_scorer).
+        return feedback
 
     # Gates inline in the scorer body (see the module docstring), so it carries no separate
     # applicability gate.
