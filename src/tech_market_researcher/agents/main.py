@@ -12,6 +12,7 @@ from langchain_core.messages import BaseMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph.state import CompiledStateGraph
+from pydantic import ConfigDict
 
 from tech_market_researcher.capabilities.builders import (
     build_middleware_list,
@@ -25,6 +26,7 @@ from tech_market_researcher.core.checkpointing import get_checkpointer
 from tech_market_researcher.core.common import (
     AgentRuntimeContext,
     AsyncReleasableResource,
+    BasePydanticModel,
     SessionId,
     UserSession,
 )
@@ -38,6 +40,7 @@ from tech_market_researcher.core.logging_setup import setup_agent_logging
 from tech_market_researcher.core.models import build_chat_model
 from tech_market_researcher.core.observability import agent_trace_context, setup_observability
 from tech_market_researcher.core.skills import materialize_skill_bundles
+from tech_market_researcher.core.tool_definitions_dump import agent_bound_tools
 
 logger = logging.getLogger(__name__)
 
@@ -159,18 +162,26 @@ def _apply_config_mutations(
     return ApplicationConfig.model_validate(config)
 
 
+class BuildDeepAgentResponse(BasePydanticModel):
+    """The compiled agent, the rubric text it grades each response against (None when the
+    rubric gate is off) and a readable description of the tools the agent can call."""
+
+    # CompiledStateGraph is not a pydantic-compatible type, so skip schema generation for it.
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    agent: CompiledStateGraph[Any, Any]
+    rubric: str | None = None
+    available_tools: str
+
+
 async def _build_deep_agent(
     config: ApplicationConfig,
     model: BaseChatModel,
     checkpointer: BaseCheckpointSaver[Any],
     backend: BackendProtocol,
     skills: list[str],
-) -> tuple[CompiledStateGraph[Any, Any], str | None, str]:
-    """Build the capability toolset, the middleware stack and the deep agent.
-
-    Returns the compiled agent, the rubric text it grades each response against (or None when
-    the rubric gate is off) and a readable description of the tools the agent can call.
-    """
+) -> BuildDeepAgentResponse:
+    """Build the capability toolset, the middleware stack and the deep agent."""
     capability_toolset = await build_tool_list(config)
     middleware_container = build_middleware_list(config, capability_toolset)
     agent = create_deep_agent(
@@ -185,7 +196,11 @@ async def _build_deep_agent(
         skills=skills or None,
         backend=backend,
     )
-    return agent, middleware_container.rubric, render_available_tools(capability_toolset.flattened_tools())
+    return BuildDeepAgentResponse(
+        agent=agent,
+        rubric=middleware_container.rubric,
+        available_tools=render_available_tools(agent_bound_tools(agent)),
+    )
 
 
 async def create_agent(
@@ -222,19 +237,17 @@ async def create_agent(
         backend, backend_resources = build_agent_backend(config.supervisor.backend)
         async_releasable_resources.extend(backend_resources)
         skills = materialize_skill_bundles(backend, config.supervisor.skill_bundles)
-        agent, rubric_text, available_tools = await _build_deep_agent(
-            config, model, checkpointer_wrapper.checkpointer, backend, skills
-        )
-        write_debug_dumps(config.debug, agent)
+        built_agent = await _build_deep_agent(config, model, checkpointer_wrapper.checkpointer, backend, skills)
+        write_debug_dumps(config.debug, built_agent.agent)
     except BaseException:
         # The caller never receives the agent, so it cannot release the resources itself.
         for resource in async_releasable_resources:
             await resource.close()
         raise
     return TechMarketResearcherAgent(
-        agent,
+        built_agent.agent,
         config.environment,
         async_releasable_resources=tuple(async_releasable_resources),
-        rubric=rubric_text,
-        available_tools=available_tools,
+        rubric=built_agent.rubric,
+        available_tools=built_agent.available_tools,
     )

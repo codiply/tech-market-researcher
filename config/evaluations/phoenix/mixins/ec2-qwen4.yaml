@@ -4,3 +4,6 @@ simulator:
 harness:
   max_concurrent: 10
   task_timeout_seconds: 600
+  # A judge call hung on a dead gateway connection would otherwise stall for the full 600 s task
+  # timeout before the runner cancels and re-queues it; fail fast at the client instead.
+  llm_timeout_seconds: 300

@@ -98,12 +98,18 @@ class HarnessConfig(BasePydanticModel):
     ``None`` or ``0`` leaves the Phoenix default (3) in place.
     ``task_timeout_seconds`` is the per-task execution timeout in seconds; ``None`` leaves the
     Phoenix default (60 s), which is too short for a full agent turn with tools.
+    ``llm_timeout_seconds`` bounds a single judge or simulated-user LLM call at the HTTP client
+    level; ``None`` leaves the OpenAI client default (600 s), so a call hung on a dead gateway
+    connection stalls until the runner's task timeout cancels and re-queues it.
     """
 
     # Max concurrent gateway requests (agent invocations and judge calls combined); 0 means no limit.
     max_concurrent: int | None = Field(default=None, ge=0)
     # Per-task execution timeout in seconds (agent invocations and judge calls).
     task_timeout_seconds: int | None = Field(default=None, gt=0)
+    # Timeout in seconds for a single judge or simulated-user LLM call; None leaves the
+    # OpenAI client default (600 s).
+    llm_timeout_seconds: int | None = Field(default=None, gt=0)
 
 
 class PhoenixEvaluationConfig(BasePydanticModel):

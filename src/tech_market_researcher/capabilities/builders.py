@@ -54,7 +54,12 @@ def render_available_tools(tools: Sequence[Any]) -> str:
     lines: list[str] = []
     for tool in tools:
         lines.append(f"- {tool.name}: {tool.description}")
-        arguments = getattr(tool, "args", None)
+        # The tool-call schema is what the model is offered; the raw input schema would include
+        # injected arguments such as ToolRuntime.
+        tool_call_schema = getattr(tool, "tool_call_schema", None)
+        arguments = (
+            tool_call_schema.model_json_schema() if tool_call_schema is not None else getattr(tool, "args", None)
+        )
         if arguments:
             lines.append(f"  arguments: {json.dumps(arguments, default=str)}")
     return "\n".join(lines)

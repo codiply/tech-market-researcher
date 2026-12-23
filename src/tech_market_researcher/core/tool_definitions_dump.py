@@ -43,18 +43,23 @@ def _tool_definition(tool: BaseTool) -> dict[str, Any]:
     }
 
 
-def dump_agent_tool_definitions(agent: CompiledStateGraph[Any, Any]) -> Path:
-    """Write every tool bound to the agent to the debug folder, and return the file path.
+def agent_bound_tools(agent: CompiledStateGraph[Any, Any]) -> list[BaseTool]:
+    """Return every tool bound to the agent, sorted by name.
 
-    The tool set comes from the graph's `tools` node, so it matches exactly what the model
-    is offered: the built-in deepagents tools, the middleware tools, and the configured
-    capabilities tools.
+    The tool set comes from the graph's `tools` node, so it matches exactly what the model is
+    offered: the built-in deepagents tools, the middleware tools, and the configured capabilities
+    tools.
     """
     tool_node = agent.nodes[TOOLS_NODE_NAME].bound
     if not hasattr(tool_node, "tools_by_name"):
-        msg = f"agent node '{TOOLS_NODE_NAME}' is not a tool node; cannot dump the tool definitions"
+        msg = f"agent node '{TOOLS_NODE_NAME}' is not a tool node; cannot extract the agent's tools"
         raise ToolDefinitionsDebugDumpError(msg)
-    tools = sorted(tool_node.tools_by_name.values(), key=lambda tool: tool.name)
+    return sorted(tool_node.tools_by_name.values(), key=lambda tool: tool.name)
+
+
+def dump_agent_tool_definitions(agent: CompiledStateGraph[Any, Any]) -> Path:
+    """Write every tool bound to the agent to the debug folder, and return the file path."""
+    tools = agent_bound_tools(agent)
     out_path = BASE_DEBUG_DIR_PATH / DEBUG_AGENT_FOLDER / DEBUG_TOOL_DEFINITIONS_FOLDER / TOOL_DEFINITIONS_FILE_NAME
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps([_tool_definition(tool) for tool in tools], indent=2) + "\n")

@@ -1,6 +1,5 @@
 """Builds the judge LLM used by the Phoenix evaluators, reached via the MLflow AI Gateway."""
 
-import asyncio
 import json
 import logging
 import re
@@ -16,30 +15,16 @@ from tech_market_researcher.core.environment import ai_gateway_base_url
 logger = logging.getLogger(__name__)
 
 
-# Tool-calling retries: gateway judges (e.g. Bedrock's Nova Pro) occasionally ignore a forced
-# tool_choice and reply in plain text instead, which the adapter surfaces as "No tool calls in
-# response". The failures come in sustained bursts of a few seconds, so the retries are spaced
-# out to span a burst, and once they are exhausted the judge is asked for plain JSON text.
-_TOOL_CALL_MAX_ATTEMPTS = 5
-_TOOL_CALL_RETRY_DELAY_S = 2.0
-
-
-def _no_tool_calls_error(exc: ValueError) -> bool:
-    """Return True if the exception is the adapter's "No tool calls in response" failure."""
-    return "No tool calls in response" in str(exc)
-
-
 class JudgeLLM(LLM):
-    """Gateway judge LLM that generates objects via tool calling, with a plain-JSON fallback.
+    """Gateway judge LLM that generates objects via structured output, with a plain-JSON fallback.
 
-    Gateway models such as Bedrock's Nova ignore the strict json_schema response_format and
-    return JSON wrapped in markdown fences. The adapter's AUTO discovery only falls back to
-    tool calling on a BadRequestError, which never happens, so its json.loads crashes; tool
-    calling is the reliable path. The judge occasionally ignores the forced tool call in a
-    sustained burst, so the retries are spaced out, and once they are exhausted the judge is
-    asked for plain text and the JSON object is parsed leniently (markdown fences and
-    surrounding prose tolerated), which works on the models whose structured-output path
-    crashes the adapter.
+    The MLflow AI Gateway enforces the strict json_schema response_format through vLLM guided
+    decoding, so structured output reliably returns schema-compliant objects: every verdict field
+    is an enum the decoding must satisfy, so no invalid or missing label comes back. The
+    tool-calling path is mangled by the gateway instead -- the forced tool call returns invented
+    argument fields (e.g. "reasoning" and "status") and no verdict -- so gateway-routed judges
+    must not use it. A judge that ignores the response_format and answers with non-JSON text is
+    handled by falling back to a plain-text answer parsed leniently.
     """
 
     def generate_object(
@@ -47,35 +32,23 @@ class JudgeLLM(LLM):
     ) -> dict[str, Any]:
         kwargs.pop("method", None)
         return super().generate_object(
-            prompt, schema, tracer=tracer, method=ObjectGenerationMethod.TOOL_CALLING, **kwargs
+            prompt, schema, tracer=tracer, method=ObjectGenerationMethod.STRUCTURED_OUTPUT, **kwargs
         )
 
     async def async_generate_object(
         self, prompt: PromptLike, schema: dict[str, Any], tracer: Tracer | None = None, **kwargs: Any
     ) -> dict[str, Any]:
-        # The experiment client calls the async path; it must force tool calling too. Retry the
-        # stochastic "no tool calls" failure (see _no_tool_calls_error), then fall back to a
-        # plain-text JSON answer parsed leniently: the structured-output path crashes the
-        # adapter on the very gateway models that ignore json_schema.
+        # The experiment client calls the async path. Use structured output, which the gateway
+        # enforces via guided decoding; if the judge ignores the response_format and returns
+        # non-JSON text, fall back to a plain-text answer parsed leniently.
         kwargs.pop("method", None)
-        for attempt in range(_TOOL_CALL_MAX_ATTEMPTS):
-            try:
-                return await super().async_generate_object(
-                    prompt, schema, tracer=tracer, method=ObjectGenerationMethod.TOOL_CALLING, **kwargs
-                )
-            except ValueError as exc:
-                if not _no_tool_calls_error(exc):
-                    raise
-                if attempt == _TOOL_CALL_MAX_ATTEMPTS - 1:
-                    break
-                logger.warning(
-                    "Judge LLM returned no tool calls; retrying (attempt %d of %d).",
-                    attempt + 1,
-                    _TOOL_CALL_MAX_ATTEMPTS,
-                )
-                await asyncio.sleep(_TOOL_CALL_RETRY_DELAY_S)
-        logger.warning("Judge LLM kept returning no tool calls; falling back to a plain-text JSON answer.")
-        return await self._async_generate_object_via_text(prompt, schema)
+        try:
+            return await super().async_generate_object(
+                prompt, schema, tracer=tracer, method=ObjectGenerationMethod.STRUCTURED_OUTPUT, **kwargs
+            )
+        except ValueError as exc:
+            logger.warning("Judge LLM structured output failed (%s); falling back to a plain-text JSON answer.", exc)
+            return await self._async_generate_object_via_text(prompt, schema)
 
     async def _async_generate_object_via_text(self, prompt: PromptLike, schema: dict[str, Any]) -> dict[str, Any]:
         """Ask the judge for the object as plain text and parse it leniently."""
@@ -87,7 +60,7 @@ class JudgeLLM(LLM):
         try:
             return _parse_json_object(response)
         except (ValueError, json.JSONDecodeError) as exc:
-            raise ValueError(f"Judge LLM produced no tool calls and no parseable JSON object: {exc}") from exc
+            raise ValueError(f"Judge LLM produced no parseable JSON object: {exc}") from exc
 
 
 def _parse_json_object(text: str) -> dict[str, Any]:
@@ -102,19 +75,30 @@ def _parse_json_object(text: str) -> dict[str, Any]:
     return json.loads(candidate[start : end + 1])
 
 
-def gateway_llm(model_name: str) -> LLM:
+def gateway_llm(model_name: str, timeout_seconds: int | None = None) -> LLM:
     """Return an LLM for the named AI Gateway model, reached with the gateway's dummy key.
 
     Used by the evaluators' judges and by the simulated user model (see evaluations/phoenix/simulator.py).
+    ``timeout_seconds`` bounds a single call at the HTTP client level; ``None`` leaves the OpenAI
+    client default (600 s), so a call hung on a dead gateway connection only ends when the
+    experiment runner's task timeout cancels it.
     """
+    client_kwargs: dict[str, Any] = {}
+    if timeout_seconds:
+        client_kwargs["timeout"] = float(timeout_seconds)
+        logger.debug("Gateway LLM client for '%s' uses a %ss per-call timeout.", model_name, timeout_seconds)
     return JudgeLLM(
         provider="openai",
         model=model_name,
         base_url=ai_gateway_base_url(),
         api_key="dummy",
+        **client_kwargs,
     )
 
 
 def judge_llm(config: PhoenixEvaluationConfig, evaluator_config: BaseEvaluatorConfig) -> LLM:
     """Return the judge LLM for an evaluator, honoring any per-evaluator model override."""
-    return gateway_llm(evaluator_config.model_name_override or config.judge_model_name)
+    return gateway_llm(
+        evaluator_config.model_name_override or config.judge_model_name,
+        config.harness.llm_timeout_seconds,
+    )

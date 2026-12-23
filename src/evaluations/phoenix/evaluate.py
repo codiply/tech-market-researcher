@@ -240,7 +240,11 @@ def phoenix_evaluate(params: PhoenixEvaluateParams) -> None:
                 # Reached only for goal examples, which require a simulator (validated above).
                 assert simulator is not None
                 result = await simulate_conversation(
-                    agent, input, resolve_max_turns(metadata, simulator.max_turns), simulator.user_model_name
+                    agent,
+                    input,
+                    resolve_max_turns(metadata, simulator.max_turns),
+                    simulator.user_model_name,
+                    config.harness.llm_timeout_seconds,
                 )
             else:
                 result = await _predict_fn_for(agent, input)

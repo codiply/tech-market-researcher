@@ -231,6 +231,7 @@ async def simulate_conversation(
     goal_input: Mapping[str, Any],
     max_turns: int,
     user_model_name: str,
+    llm_timeout_seconds: int | None = None,
 ) -> dict[str, Any]:
     """Run a goal-based example as a simulated conversation and return its transcript result.
 
@@ -243,7 +244,7 @@ async def simulate_conversation(
     "tool_results": [{"name", "result"} ...]}``.
     """
     ensure_checkpointer(agent)
-    llm = gateway_llm(user_model_name)
+    llm = gateway_llm(user_model_name, llm_timeout_seconds)
     goal = str(goal_input.get(GOAL_INPUT_KEY) or "")
     # One runtime context for the whole conversation, so the checkpointer keeps it in a single
     # thread: every agent call resumes the conversation the simulated user is building.
