@@ -61,7 +61,7 @@ dev = [
     "pylint~=4.1.4",
     "black~=26.10.1",
     "cfn-lint~=1.61.0",
-    "boto3-stubs~=1.44.9",
+    "boto3-stubs[bedrock-agentcore]~=1.44.9",
     "types-pyyaml~=6.0.12.20261122",
     "pytest~=9.2.0",
 ]

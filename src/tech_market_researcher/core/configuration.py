@@ -139,6 +139,7 @@ class SearchProvider(str, Enum):
 
     TAVILY = "tavily"
     SEARXNG = "searxng"
+    AGENTCORE = "agentcore"
 
 
 class ToolCapabilityConfig(BasePydanticModel):
@@ -165,6 +166,14 @@ class SearchToolConfig(ToolCapabilityConfig):
     # Bursts of metasearch queries trip upstream engine rate limits (HTTP 429), and
     # SearXNG then suspends the affected engines, breaking later searches.
     searxng_min_request_interval_seconds: float = Field(default=1.0, ge=0)
+    # AWS region pinning the AgentCore Web Search API endpoint; required for the agentcore provider.
+    region_name: str | None = None
+
+    @model_validator(mode="after")
+    def _check_provider_fields(self) -> "SearchToolConfig":
+        if self.provider is SearchProvider.AGENTCORE and self.region_name is None:
+            raise ConfigurationError("agentcore search provider requires region_name")
+        return self
 
 
 class FetchPageConfig(ToolCapabilityConfig):

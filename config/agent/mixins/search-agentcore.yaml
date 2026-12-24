@@ -1,0 +1,5 @@
+supervisor:
+  capabilities:
+    search:
+      provider: agentcore
+      region_name: eu-west-1

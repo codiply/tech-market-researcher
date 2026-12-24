@@ -1,4 +1,4 @@
-"""Web search tool backed by Tavily or a local SearXNG instance, depending on the config.
+"""Web search tool backed by Tavily, a local SearXNG instance, or AWS Bedrock AgentCore, depending on the config.
 
 The tool and its RETRIEVER span are always named ``web_search`` regardless of the
 configured provider (recorded as a span attribute). These tools only return search
@@ -9,9 +9,10 @@ import logging
 import threading
 import time
 from collections.abc import Callable
-from functools import partial
-from typing import Annotated, Literal
+from functools import lru_cache, partial
+from typing import TYPE_CHECKING, Annotated, Literal
 
+import boto3
 import httpx
 import mlflow
 from langchain.tools import InjectedToolArg
@@ -22,10 +23,18 @@ from tech_market_researcher.core.configuration import SearchProvider, SearchTool
 from tech_market_researcher.core.environment import SEARXNG_URL, get_required_environment_variable
 from tech_market_researcher.core.errors import ConfigurationError
 
+if TYPE_CHECKING:
+    # Type-only stubs; the runtime client comes from plain boto3.
+    from mypy_boto3_bedrock_agentcore import BedrockAgentCoreClient
+
 SEARCH_TOOL_NAME = "web_search"
 SEARCH_MAX_RESULT_COUNT_DEFAULT = 5
 SEARCH_MAX_RESULT_COUNT_MAX = 25
 SEARXNG_TIMEOUT_SECONDS = 60.0
+# Identifier of the AWS managed web search tool called through the AgentCore Web Search API.
+AGENTCORE_WEB_SEARCH_TOOL_ID = "web-search.v1"
+# boto3 service name of the AgentCore data plane that exposes the Web Search API.
+AGENTCORE_SERVICE_NAME: Literal["bedrock-agentcore"] = "bedrock-agentcore"
 
 logger = logging.getLogger(__name__)
 
@@ -85,6 +94,34 @@ def _fetch_searxng(
     return response.json().get("results", [])[:max_results]
 
 
+@lru_cache(maxsize=None)
+def _get_agentcore_client(region_name: str) -> "BedrockAgentCoreClient":
+    """Cache the AgentCore client per region so searches do not rebuild it every call."""
+    return boto3.client(AGENTCORE_SERVICE_NAME, region_name=region_name)
+
+
+def _fetch_agentcore(query: str, max_results: int, _topic: str, region_name: str) -> list[dict]:
+    """Fetch raw search results from the AgentCore Web Search API.
+
+    _topic is not supported by AgentCore; it is accepted only for a uniform provider API.
+    """
+    client = _get_agentcore_client(region_name)
+    response = client.invoke_web_search(
+        webSearchId=AGENTCORE_WEB_SEARCH_TOOL_ID,
+        searchQuery=query,
+        maxResults=max_results,
+    )
+    # Map the API's fields onto the title/url/content shape the other providers return.
+    return [
+        {
+            "title": result.get("title") or result.get("url", ""),
+            "url": result.get("url", ""),
+            "content": result.get("text", ""),
+        }
+        for result in response.get("results", [])
+    ]
+
+
 def _to_retriever_chunks(results: list[dict]) -> list[dict]:
     """Shape raw search results into the document chunks a RETRIEVER span reports."""
     return [
@@ -115,6 +152,9 @@ def get_search_tool(search: SearchToolConfig) -> BaseTool:
         )
     elif search.provider is SearchProvider.TAVILY:
         fetch = _fetch_tavily
+    elif search.provider is SearchProvider.AGENTCORE:
+        assert search.region_name is not None  # Validated by the config model
+        fetch = partial(_fetch_agentcore, region_name=search.region_name)
     else:
         raise ConfigurationError(f"Unknown search provider: {search.provider}")
 
