@@ -5,7 +5,7 @@ description: "Inspect evaluation experiments on the Phoenix platform: run a fres
 
 # Debug Phoenix Evals
 
-Inspect a Phoenix evaluation experiment and find issues with the **evaluation dataset** or the **evaluators** (configuration or implementation) — not with the agent. The agent implementation is assumed constant and out of scope; do not try to improve it.
+Inspect a Phoenix evaluation experiment and find issues with the **evaluation dataset** or the **evaluators** (configuration or implementation) — not with the agent. Fix issues in the evaluation itself (dataset, evaluator configs, evaluator implementation under `src/evaluations/` and `src/bootstrapping/`); the agent implementation under `src/tech_market_researcher/` is out of scope.
 
 All access is through the Phoenix client / REST API only. Do not connect to or query the Phoenix Postgres database in any way.
 
@@ -32,6 +32,7 @@ All access is through the Phoenix client / REST API only. Do not connect to or q
    - The summary only covers evaluators that logged results; an evaluator that logged nothing is absent from it, so cross-check the evaluators listed in the evaluation config (`config/evaluations/phoenix/*.yaml`) against the summary and treat any missing one as a likely failure.
 3. Read the full output and analyze it with your judgment. You are looking for problems in the evaluation itself — in the dataset/examples or in the evaluators — while assuming the agent is fixed. Cross-check the pieces against each other: the dataset examples, the agent outputs, the evaluator results and explanations, and the run-level counts, and use your own judgment to decide what is wrong and why. Check that every configured evaluator appears in the summary — a whole evaluator missing from the results (e.g. all its judge invocations failed) is itself a finding, distinct from per-record errors.
 4. Report your findings to the user: a list of issues, each with evidence from the output (example indices, error messages, result values) and which part of the evaluation it affects (dataset or evaluators). If nothing is wrong, say so, noting anything suspicious you could not conclusively attribute.
+5. Fix the issues that are in scope (see Rules), then re-run the evaluation to confirm the fixes work.
 
 ## Targeted runs
 
@@ -48,7 +49,8 @@ Suggest the targeted mode when the context makes it obviously useful: if the use
 
 ## Rules
 
-- Do not modify the agent implementation or its config to "fix" findings; this skill diagnoses the evaluation.
+- Fixes to the evaluation are in scope: dataset files in this repo, evaluation configs (`config/evaluations/`), and the evaluator/evaluation implementation under `src/evaluations/` and `src/bootstrapping/`.
+- Do not modify the agent implementation or its config in `src/tech_market_researcher/`, by default or at all, unless the user explicitly asks. If the evidence suggests the issue is actually in the agent implementation, do not fix it — tell the user what you found and where you think the fix belongs.
 - Do not modify any datasets or dataset examples on the Phoenix server — no adding, editing, or deleting examples through the API or directly. Changes to the dataset files in this repo are the only allowed form of a dataset fix.
 - Do not access the Phoenix database (Postgres) directly; the Phoenix client / REST API is the only allowed access path.
 - If the user did not provide an experiment name and does not object to running a fresh evaluation, just run one — do not ask.

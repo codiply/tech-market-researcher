@@ -5,7 +5,7 @@ description: "Inspect evaluation runs on the MLflow platform: run a fresh evalua
 
 # Debug MLflow Evals
 
-Inspect an MLflow evaluation run and find issues with the **evaluation dataset** or the **scorers** (configuration or implementation) — not with the agent. The agent implementation is assumed constant and out of scope; do not try to improve it.
+Inspect an MLflow evaluation run and find issues with the **evaluation dataset** or the **scorers** (configuration or implementation) — not with the agent. Fix issues in the evaluation itself (dataset, scorer configs, scorer implementation under `src/evaluations/` and `src/bootstrapping/`); the agent implementation under `src/tech_market_researcher/` is out of scope.
 
 ## Steps
 
@@ -29,6 +29,7 @@ Inspect an MLflow evaluation run and find issues with the **evaluation dataset**
    - Save the fetch output to a log file as well, e.g. `... | tee .debug/evals/mlflow/fetch-$(date +%Y%m%d-%H%M%S).log`, so it can be re-analyzed without re-fetching. (Fetching is cheap and read-only.)
 3. Read the full output and analyze it with your judgment. You are looking for problems in the evaluation itself — in the dataset/records or in the scorers — while assuming the agent is fixed. Cross-check the pieces against each other: the dataset records, the per-record assessments, the rationales, and the run-level metrics, and use your own judgment to decide what is wrong and why.
 4. Report your findings to the user: a list of issues, each with evidence from the output (record indices, error messages, metric values) and which part of the evaluation it affects (dataset or scorers). If nothing is wrong, say so, noting anything suspicious you could not conclusively attribute.
+5. Fix the issues that are in scope (see Rules), then re-run the evaluation to confirm the fixes work.
 
 ## Targeted runs
 
@@ -48,7 +49,8 @@ Suggest the targeted mode when the context makes it obviously useful: if the use
 
 ## Rules
 
-- Do not modify the agent implementation or its config to "fix" findings; this skill diagnoses the evaluation.
+- Fixes to the evaluation are in scope: dataset files in this repo, evaluation configs (`config/evaluations/`), and the scorer/evaluation implementation under `src/evaluations/` and `src/bootstrapping/`.
+- Do not modify the agent implementation or its config in `src/tech_market_researcher/`, by default or at all, unless the user explicitly asks. If the evidence suggests the issue is actually in the agent implementation, do not fix it — tell the user what you found and where you think the fix belongs.
 - Do not modify any datasets or dataset records on the MLflow server — no upserting, editing, or deleting records through the API or directly. Changes to the dataset files in this repo are the only allowed form of a dataset fix.
 - If the user did not provide a run id and does not object to running a fresh evaluation, just run one — do not ask.
 - Evaluation runs are expensive. Never re-run one just to re-read its output: the eval command's output and the fetch script's output are saved under `.debug/evals/mlflow/` (gitignored); consult the saved logs. If a run's output was lost, fetch the run again (the fetch script is cheap and read-only) — re-running the evaluation is the last resort.
