@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from deepagents import SubAgent
+from deepagents.backends import BackendProtocol
 from deepagents.middleware import RubricEvaluation, RubricMiddleware
 from langchain.agents.middleware import TodoListMiddleware
 from langchain.agents.middleware.todo import write_todos
@@ -14,6 +15,7 @@ from langchain.agents.middleware.types import AgentMiddleware
 from langchain_core.language_models import BaseChatModel
 from langchain_core.tools import BaseTool
 from langchain_quickjs import CodeInterpreterMiddleware
+from langgraph.checkpoint.base import BaseCheckpointSaver
 from pydantic import ConfigDict, model_validator
 
 from tech_market_researcher.capabilities.clock import current_datetime
@@ -25,6 +27,7 @@ from tech_market_researcher.capabilities.indexing import (
     MetadataParameter,
     build_index_tools,
 )
+from tech_market_researcher.capabilities.memory import build_search_past_conversations_tool
 from tech_market_researcher.capabilities.research_budget import ResearchBudgetMiddleware
 from tech_market_researcher.capabilities.runtime_context import runtime_context_debugger
 from tech_market_researcher.capabilities.search import get_search_tool
@@ -41,6 +44,7 @@ from tech_market_researcher.core.configuration import (
     WebpageIndexerConfig,
 )
 from tech_market_researcher.core.errors import ConfigurationError
+from tech_market_researcher.core.memory import build_memory_middleware
 from tech_market_researcher.core.models import build_chat_model
 from tech_market_researcher.core.webpage import domain_from_url, fetch_as_markdown
 from tech_market_researcher.integrations.chroma.collection import EmbeddingModelMismatchBehavior
@@ -221,6 +225,23 @@ def build_middleware_list(config: ApplicationConfig, capability_toolset: Capabil
         middleware_list.append(_build_rubric_middleware(supervisor.rubric, config))
         rubric = _build_rubric_text(supervisor.rubric)
     return MiddlewareContainer(middleware_list=middleware_list, research_budget=research_budget, rubric=rubric)
+
+
+def build_agent_middlewares(
+    config: ApplicationConfig,
+    capability_toolset: CapabilityToolset,
+    backend: BackendProtocol,
+) -> MiddlewareContainer:
+    """Build the agent's middleware stack: the capability middlewares plus the memory middleware.
+
+    The memory middleware injects the enabled memory sources into the system prompt; it is
+    absent when no memory source is enabled.
+    """
+    container = build_middleware_list(config, capability_toolset)
+    memory_middleware = build_memory_middleware(config.supervisor.memory, backend)
+    if memory_middleware is not None:
+        container.middleware_list.append(memory_middleware)
+    return container
 
 
 def _build_research_budget_middleware(rubric: RubricConfig) -> ResearchBudgetMiddleware | None:
@@ -461,3 +482,23 @@ async def build_tool_list(config: ApplicationConfig) -> CapabilityToolset:
             )
         )
     return CapabilityToolset(tools=[capability for capability in capability_tools if capability.enabled])
+
+
+async def build_agent_tools(
+    config: ApplicationConfig,
+    checkpointer: BaseCheckpointSaver[Any],
+    model: BaseChatModel,
+) -> tuple[CapabilityToolset, list[BaseTool]]:
+    """Build the capability toolset and the agent's full tools list.
+
+    The tools list is the capability tools plus the episodic recall tool when enabled. The
+    toolset comes back alongside it because the middleware and subagent builders resolve
+    capability tool names against it; the episodic recall tool stays outside the toolset
+    (it is memory, not a capability, and it needs the checkpointer and the ranking model).
+    """
+    capability_toolset = await build_tool_list(config)
+    tools = capability_toolset.flattened_tools()
+    episodic_recall = config.supervisor.memory.episodic_recall
+    if episodic_recall.enabled:
+        tools.append(build_search_past_conversations_tool(checkpointer, model, episodic_recall))
+    return capability_toolset, tools

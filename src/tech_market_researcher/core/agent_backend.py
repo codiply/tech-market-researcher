@@ -127,26 +127,39 @@ def _disable_buggy_kubernetes_upload() -> None:
 
 def build_agent_backend(
     backend_config: AgentBackendConfig,
+    memory_routes: dict[str, BackendProtocol],
 ) -> tuple[BackendProtocol, Sequence[AsyncReleasableResource]]:
     """Build the agent backend selected by backend_config.
+
+    `memory_routes` are the `/memories/` routes mounted on the composite backend (see
+    core/memory.py); they are merged into the backend's composite so memory paths route to the
+    memory backends while everything else uses the selected backend. Pass an empty dict to leave
+    the backend untouched.
 
     Returns the backend together with any async resources that must be released when the
     agent shuts down (the filesystem backend releases nothing; the sandbox backend releases
     its sandbox pod).
     """
     if backend_config.kind is AgentBackendKind.FILESYSTEM:
-        return _build_filesystem_backend(backend_config.filesystem), ()
-    return _build_sandbox_backend(backend_config.sandbox)
+        return _build_filesystem_backend(backend_config.filesystem, memory_routes), ()
+    return _build_sandbox_backend(backend_config.sandbox, memory_routes)
 
 
-def _build_filesystem_backend(config: FilesystemBackendConfig) -> BackendProtocol:
-    """Build the on-disk filesystem backend."""
+def _build_filesystem_backend(
+    config: FilesystemBackendConfig,
+    memory_routes: dict[str, BackendProtocol],
+) -> BackendProtocol:
+    """Build the on-disk filesystem backend, wrapped in a composite when memory routes are present."""
     logger.info("Building filesystem backend with root %s", config.root_dir)
-    return FilesystemBackend(
+    backend: BackendProtocol = FilesystemBackend(
         root_dir=config.root_dir,
         virtual_mode=True,
         max_file_size_mb=AGENT_BACKEND_MAX_FILE_SIZE_MB,
     )
+    if memory_routes:
+        logger.info("Routing %d memory route(s) through the composite backend", len(memory_routes))
+        return CompositeBackend(default=backend, routes=memory_routes)
+    return backend
 
 
 def _delete_sandbox_pods_matching(provider: KubernetesProvider, labels: dict[str, str]) -> None:
@@ -196,6 +209,7 @@ def _delete_stale_sandbox_pods(provider: KubernetesProvider, max_idle_hours: flo
 
 def _build_sandbox_backend(
     sandbox_config: SandboxBackendConfig,
+    memory_routes: dict[str, BackendProtocol],
 ) -> tuple[BackendProtocol, Sequence[AsyncReleasableResource]]:
     """Build the Kubernetes sandbox backend."""
     _disable_buggy_kubernetes_upload()
@@ -242,7 +256,7 @@ def _build_sandbox_backend(
     # point the artifacts root at the pod's workdir instead of the default "/".
     composite = CompositeBackend(
         default=sandbox,
-        routes={},
+        routes=memory_routes,
         artifacts_root=sandbox_config.workdir,
     )
     logger.info("Artifacts root for middleware offloads: %s", composite.artifacts_root)

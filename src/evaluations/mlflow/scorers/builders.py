@@ -462,10 +462,11 @@ def _build_summarization_scorers(config: MlflowEvaluationConfig) -> list[Wrapped
     applicable = judge_applicable(
         "Does the user request ask the agent to summarize or condense source content provided "
         "in the request itself (e.g. a quoted passage, note or document given in the message)? "
-        "Answer no if the request is a question or a lookup where the agent must find the "
-        "content (e.g. search the web or fetch a page), or if the request does not provide the "
-        "content to be summarized.",
+        "Judge the request alone: answer no if it asks the agent to find, research, compute or "
+        "look up content (e.g. searching the web, fetching a page, running an analysis), or if "
+        "the request does not provide the content to be summarized.",
         default_judge_model(config),
+        include_response=False,
     )
     return [
         wrap_scorer(

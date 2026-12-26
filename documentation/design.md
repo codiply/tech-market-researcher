@@ -31,6 +31,8 @@ flowchart LR
         main["supervisor agent"]
         subagents["subagents<br/>(configured)"]
         agent_fs[".storage/agent/backend<br/>Agent file storage (on-disk)"]
+        agent_memory[".storage/agent/memory<br/>Memory files (on-disk)"]
+        policy_memory["assets/memory-policy<br/>Org policy memory (on-disk)"]
         minikube["minikube<br/>Kubernetes cluster (sandbox pods)"]
     end
     subgraph docker["Docker (docker compose)"]
@@ -51,7 +53,10 @@ flowchart LR
     main -->|embeddings, direct via boto3| aws
     main -->|LLM requests, direct| ec2
     main -->|conversation checkpoints| agent_db
+    main -->|memory store (own schema)| agent_db
     main -->|backend: on-disk filesystem| agent_fs
+    main -->|memory files: on-disk filesystem| agent_memory
+    main -->|policy memory: read-only mount| policy_memory
     main -->|backend: sandbox pod| minikube
 ```
 
@@ -62,6 +67,7 @@ flowchart LR
   - The backend for the agent's filesystem tools is selected in the agent config:
     - On-disk (default) — a dedicated directory in virtual mode, so the agent's file operations are confined to its own storage area (with a cap on the size of individual files it can read).
     - Sandbox — file operations, and shell commands via the `execute` tool, run inside an ephemeral pod in the minikube cluster, created at agent startup through the active kubeconfig and deleted at shutdown; it requires no cluster-side installation.
+- **Persistent memory** — the agent remembers its users across sessions: store documents on the agent's Postgres (own schema), per-user memory files and a read-only org policy memory on disk, and episodic recall over the user's own conversation threads. Configured under `supervisor.memory`; see Persistent memory for the dimensions, eval isolation, and replayed previous conversations.
 - **[MLflow](https://mlflow.org) AI Gateway** — proxies OpenAI-compatible requests to either the local [OMLX](https://omlx.ai/) server on the MacBook (default) or [AWS Bedrock](https://aws.amazon.com/bedrock/), and records the agent's traces.
   - It also monitors token usage and cost in real time, and supports budgets that cap spending, so a runaway agent run can't keep consuming tokens and money indefinitely.
 
@@ -137,7 +143,7 @@ The evaluation code runs the agent over an evaluation dataset and scores each re
 
 - Two platforms are supported: **MLflow** (datasets and results live in MLflow) and **Phoenix** (datasets and results are stored as a Phoenix experiment in Phoenix).
 - A record's `input.messages` is a conversation: the trailing consecutive user turns are sent to the agent in order (one checkpointer session per record), and any earlier user/assistant turns are seeded as history. The platforms store the resulting transcript as the record output (Phoenix additionally stores the tool calls the agent made), so response-level evaluators see the final reply, conversation-level evaluators/scorers (e.g. `completeness`/`user_friction`/`conversation_expected_facts` on Phoenix, `conversation_guidelines`/`conversation_expected_facts` on MLflow) judge the full exchange, and the `tool_calls` evaluator on Phoenix checks the calls against the record's `expected_tool_calls` expectation. In the transcript, the seeded turns are annotated (a note line plus a `[history]` prefix on each seeded message) so the judges treat them as planted context rather than the agent's own replies.
-- Records come in two families: **scripted** records, whose `input.messages` hold the conversation, and **goal-based** records, whose `input.goal` (plus an optional `persona` and `simulation_guidelines`) an LLM-simulated user pursues against the agent. Each simulated session is one agent session (one checkpointer session), running until the goal is achieved or the record's turn cap (`max_turns`, bounded by the configured cap) is reached. MLflow runs the goal-based family through its own `ConversationSimulator`; Phoenix ships no simulator, so the Phoenix harness runs its own simulated user inside the same experiment. Session-level scorers/evaluators judge each simulated conversation as a whole: the MLflow built-ins `conversational_safety`, `conversation_completeness`, `knowledge_retention`, and `user_frustration`, plus the custom `session_expected_facts` and `session_guidelines` that mirror the record-level conversation scorers for scripted records; Phoenix judges the same set with custom judge prompts and its built-in `CompletenessEvaluator`. The record-level scorers/evaluators apply to scripted records only, and the session-level ones to goal-based records only, so a record is never judged by both families (except `task_success`, which scores both).
+- Records come in two families: **scripted** records, whose `input.messages` hold the conversation, and **goal-based** records, whose `input.goal` (plus an optional `persona` and `simulation_guidelines`) an LLM-simulated user pursues against the agent. Each simulated session is one agent session (one checkpointer session), running until the goal is achieved or the record's turn cap (`max_turns`, bounded by the configured cap) is reached. MLflow runs the goal-based family through its own `ConversationSimulator`; Phoenix ships no simulator, so the Phoenix harness runs its own simulated user inside the same experiment. Session-level scorers/evaluators judge each simulated conversation as a whole: the MLflow built-ins `conversational_safety`, `conversation_completeness`, and `knowledge_retention`, the `user_frustration` wrapper that maps MLflow's built-in three-way verdict onto a yes/no rating so it reaches the aggregated run metrics, plus the custom `session_expected_facts` and `session_guidelines` that mirror the record-level conversation scorers for scripted records; Phoenix judges the same set with custom judge prompts and its built-in `CompletenessEvaluator`. The record-level scorers/evaluators apply to scripted records only, and the session-level ones to goal-based records only, so a record is never judged by both families (except `task_success`, which scores both).
 - When the agent is run from the evaluations, its web page index points at the dedicated `chroma_evals` Chroma instance instead of the main one, so evaluation runs do not pollute the agent's own index (see Evals vector store isolation).
 
 ### Supporting services
@@ -252,8 +258,8 @@ Developers iterating on the agent need quick feedback loops, but running the ful
 
 We therefore provision a small sample dataset alongside the full one, built from the same source records. The approach:
 
-- The loader considers a fixed, extensible list of **record shape dimensions** a record can have — currently whether it carries an expected response, expected facts, expected tool calls, a goal, guidelines, source documents, multiple user turns, or seeded assistant history.
-- A dimension exists only for a record field that some evaluator or scorer consumes, so the sample guarantees every evaluator or scorer has at least one record to work with. A record field no evaluator or scorer reads (e.g. tags, input context) gets no dimension.
+- The loader considers a fixed, extensible list of **record shape dimensions** a record can have — currently whether it carries an expected response, expected facts, expected tool calls, a goal, guidelines, source documents, multiple user turns, seeded assistant history, or previous conversations. Each dimension is a named predicate over a record, feeding both the dataset filters and the developer sample.
+- A dimension exists for a record field that the evaluation harness or a scorer consumes, so the sample guarantees every evaluator, scorer, and harness behavior has at least one record to work with. A record field nothing reads (e.g. free-form notes) gets no dimension.
 - For every record shape dimension, it selects a *desired* number of records exercising it, reusing records already selected for another dimension.
 - It keeps the distinct union of all selections, so one record can count toward several dimensions.
 - The desired number per dimension comes from exactly one of two settings: `developer_sample_desired_count_per_dimension`, the same absolute count for every dimension, or `developer_sample_desired_ratio_per_dimension`, a ratio in [0.0, 1.0] applied to how many records exercise each dimension (rounded up). The ratio is a target: because records can count toward several dimensions, the final per-dimension share of the sample may deviate from it.
@@ -275,6 +281,7 @@ Sampled records keep their original ids from the full dataset, so sample runs an
 - To keep expensive judge-based scorers affordable, each record-level scorer has a `sample_rate` setting (0 < rate ≤ 1): only that fraction of records is scored, and the rest receive the same `not_applicable` assessment, so the judge is never invoked for them. Which records are sampled is a stable hash of the record's inputs, so a rerun samples the same records.
 - `sample_rate` is a per-scorer knob on the full dataset; to run a smaller benchmark overall, sample a smaller dataset from the bigger one instead (like the representative developer sample above).
 - Session scorers have no `sample_rate`: they always run on their simulated conversation.
+- Simulated conversations run in one evaluation group per distinct turn cap, and each group's evaluation logs its own run-level metrics; the harness then re-logs the session scorers' means combined across all groups, so the run-level metrics cover every simulated conversation rather than only the last group's.
 
 Applicability criterion per scorer (MLflow built-in names):
 
@@ -366,6 +373,27 @@ The `hallucination` custom prompt grades against the record's source documents a
 
 Phoenix records a raised evaluator exception as an evaluation error, but an evaluation that keeps timing out past its retries is dropped without any record. The runner therefore re-derives, from each record's applicability, which evaluations were supposed to be logged, and logs an error listing anything missing. Task runs whose task failed are reported in a separate log line with their count, since the failure is already recorded on the run itself.
 
+### Evals isolation
+
+Evals run the same agent as production, so every production resource they touch is redirected to an evals-only location, and every eval run is kept apart from every other. The two platforms are also isolated from each other — per-platform log directories, backend and memory roots, checkpoint and memory schemas, and per-platform vector-store tagging — so that a MLflow eval run and a Phoenix eval run can execute in parallel without touching each other's state. The evals agent mixin and the per-platform mixins (`evals-mlflow`, `evals-phoenix`) set these; the run identity is computed in code (see *Eval user isolation* under Persistent memory).
+
+| Concern | Setting | Evals | Production |
+| --- | --- | --- | --- |
+| Agent logs | `logging.directory` | `.storage/evals/agent/logs`, overridden per platform (`.storage/evals/mlflow/agent/logs`, `.storage/evals/phoenix/agent/logs`) | `.storage/agent/logs` |
+| Trace environment | `environment`, set by the evals entry point | `evals` | the configured environment (`dev`, `prd`) |
+| Vector store | `indexing.chroma_url_env_var` | `CHROMA_EVALS_URL` — a dedicated Chroma instance | `CHROMA_URL` |
+| Per-conversation collection scoping | `indexing.do_suffix_collection_name_with_thread_id` | `true` | `false` |
+| Cleanup tagging | `indexing.additional_collection_metadata.created_during_evals` | `mlflow` / `phoenix` (per platform) | unset |
+| Backend working files | `supervisor.backend.filesystem.root_dir` | `.storage/evals/mlflow/agent/backend`, `.storage/evals/phoenix/agent/backend` | `.storage/agent/backend` |
+| Checkpoints | `supervisor.checkpointer.postgres.schema_name` | `evals_mlflow_checkpoints` / `evals_phoenix_checkpoints` | `checkpoints` |
+| Semantic memory | `supervisor.memory.store.schema_name` | `evals_mlflow_memory` / `evals_phoenix_memory` | `memory` |
+| Memory files | `supervisor.memory.files.root_dir` | `.storage/evals/mlflow/agent/memory`, `.storage/evals/phoenix/agent/memory` | `.storage/agent/memory` |
+| Agent memory scoping | `supervisor.memory.store.user_scoped_agent_memory` | `true` | `false` |
+| Eval user identity | computed in code: `evals-{unique_id}-{run_id}`, the run id unique per process | — | regular user ids |
+| Run naming | `evals-{timestamp}-{run_id}`; sessions prefixed `eval-`, replay sessions `replay-` | — | regular naming |
+
+The per-platform values are what make parallel runs safe; the per-record eval user and the per-process run id keep records and runs apart within a platform. After the run — even a failed one — the evals code deletes the collections tagged for its platform and the run's eval memory (store records, per-user memory files, checkpoint threads). Cleanup only reclaims storage; correctness comes from the isolation itself (see *Evals vector store isolation* below and *Eval user isolation* under Persistent memory).
+
 ### Evals vector store isolation
 
 The evals and the agent must never write to the same vector store, for two independent reasons:
@@ -384,6 +412,52 @@ The second reason is handled by isolating each conversation:
 - As an extra measure, every collection the agent creates during an evaluation run is tagged with `created_during_evals`, whose value names the evaluation platform, and when the run finishes (even if it fails), the evals code deletes every collection in the Chroma database it used that carries its platform's tag.
 - Tagging per platform, rather than with a single shared value, lets the two platforms run evaluations concurrently without one run's cleanup deleting the other's in-flight collections.
 - This makes the deletion safe even if someone points the evals at the production Chroma database by mistake: only the collections created during the evals run are deleted, and everything else is left untouched.
+
+## Persistent memory
+
+The agent remembers its users across sessions. Memory is keyed entirely by the user id: a per-user store document and per-user memory files under the user's namespace, episodic memory scoped to the user's conversation threads, and an agent-scoped store document of learned heuristics.
+
+| Memory dimension | Key / route | Writable in production | Isolation in evals |
+| --- | --- | --- | --- |
+| User store memory (`AGENTS.md`) | store namespace `("memories", "users", user_id)` | yes | per record's unique eval user |
+| User file memory (`interests.md`, `portfolio.md`, `preferences.md`) | `/memories/users/{user_id}/` | yes | per record's unique eval user |
+| Episodic memory (past conversation threads) | threads `{user_id}:{session_id}` | yes | scoped to the record's unique eval user |
+| Agent store memory (learned heuristics) | store namespace `("memories", "agents")` in production; `("memories", "agents", user_id)` when user-scoped | yes | user-scoped (`user_scoped_agent_memory`) — isolated per record's eval user, coherent across its replay + evaluated sessions |
+| Org policy memory | `/memories/policy/` | no (write-denied) | no (write-denied) |
+
+### Storage layout
+
+The dimensions above live in these schemas and folders. Under evals, the Postgres schemas and the on-disk roots are redirected to per-platform evals locations (see *Evals isolation*).
+
+| Storage | Setting | Holds | Read-only for the agent? | Updated during a conversation? |
+| --- | --- | --- | --- | --- |
+| Postgres schema `checkpoints` (evals: `evals_mlflow_checkpoints` / `evals_phoenix_checkpoints`) | `checkpointer.postgres.schema_name` | conversation threads (checkpoints) | yes — never mounted as files; the agent reads past threads only through the `search_past_conversations` tool | yes — the checkpointer stores a checkpoint on every turn; the agent never writes threads directly |
+| Postgres schema `memory` (default `memory`; evals: `evals_mlflow_memory` / `evals_phoenix_memory`) | `memory.store.schema_name` | the semantic memory documents: the per-user and agent-scoped `AGENTS.md` | no — mounted at `/memories/store/user/AGENTS.md` and `/memories/store/agent/AGENTS.md` | yes — loaded at session start, updated mid-conversation |
+| `.storage/agent/memory` (evals: per-platform roots) | `memory.files.root_dir` | the per-user memory files: `interests.md`, `portfolio.md`, `preferences.md` | no — mounted at `/memories/users/{user_id}/` | yes — loaded at session start, updated mid-conversation |
+| `assets/memory-policy` | `memory.files.policy_dir` | the org-level policy `AGENTS.md` | yes — mounted at `/memories/policy/`; every write below it is denied | no — read at session start, never written |
+| `.storage/agent/backend` | `supervisor.backend.filesystem.root_dir` (filesystem backend) | the agent's own working files | no — the default backend route | yes — the agent's ordinary scratch space |
+
+The agent cannot reach this storage directly with its filesystem tools:
+
+- The file tools operate against one composite backend. None of the memory storage above sits under the default backend's root (`.storage/agent/backend` on disk, or the sandbox pod's filesystem), so a tool call through the default route cannot reach it; the only way in is through the `/memories/...` routes the composite backend mounts on top of it (matched by longest prefix).
+- The per-user files route resolves `{user_id}` from the runtime context on every call, so one user's file tools only ever see that user's directory — no path walks into another user's files.
+- The store routes are not folders at all: they are store backends over the Postgres store, namespaced per user, so the "files" the tools read and write are store documents rather than paths on disk.
+- The policy route is read-only: a filesystem permission denies every write below `/memories/policy/**`.
+- The checkpoint threads are reachable through no file tool: episodic recall is a dedicated tool that queries the checkpointer, scoped to the current user's threads.
+
+### Eval user isolation
+
+Every evaluation record runs as its own unique user, so records and runs never contaminate each other's memory. The user id is `evals-{unique_id}-{run id}`: the record's unique id (sanitized to the user-id charset) plus a run id generated once per evals process. The id makes every run's users distinct, so previous runs' memory is invisible without any cleanup, and the record id keeps each user identifiable. The harness injects the computed user id into the record's context, where the record identity is available; a record that sets its own `user_id` keeps its value.
+
+The agent-scoped store memory is the one dimension that is deployment-wide rather than per user, so within a platform it would be a single document shared by every record and run. During evals the `user_scoped_agent_memory` flag scopes it per eval user (`("memories", "agents", user_id)`), keeping the feature functional while isolating it; in production the flag is off and the document stays shared.
+
+When the run finishes (even if it fails), the evals code also deletes that run's eval memory: the eval users' store records, their per-user memory files, and their checkpoint threads. Matching on the run id keeps a concurrent run on the same platform untouched. This only reclaims storage; correctness comes from the run-id-based isolation above, not from cleanup.
+
+### Previous conversations
+
+A record may carry `previous_conversations`: conversations replayed for the record's user before the evaluated conversation. This is a fixture (pre-test setup), not a simulated turn — only user-role messages are carried, so the agent's own past replies, and what it learned from them into memory, are produced by the agent during replay rather than scripted. Replay runs the agent for real over the conversations' user turns, each under its own `replay-...` session (distinct from the evaluated conversation's session), so the replay invocations are tagged apart in the traces while sharing the user's memory. This gives a record genuine past threads for the agent to recall (episodic recall) and real memory written before the evaluated conversation runs.
+
+Platform schemas (`evals_mlflow_memory` / `evals_phoenix_memory`) isolate the two platforms and production from each other's memory.
 
 ## Embeddings model migration
 

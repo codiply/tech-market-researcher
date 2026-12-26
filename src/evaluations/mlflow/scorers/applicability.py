@@ -83,21 +83,24 @@ def requires_retriever_and_any_expectation(*fields: str) -> ApplicabilityGate:
     )
 
 
-def judge_applicable(question: str, model: str) -> ApplicabilityGate:
+def judge_applicable(question: str, model: str, include_response: bool = True) -> ApplicabilityGate:
     """Return an applicability gate that asks the judge model whether the record is applicable.
 
-    The judge is asked a yes/no question about the record's request and response via the same
-    built-in guidelines judge the other scorers use; a record the judge deems inapplicable is
-    scored ``not_applicable``.
+    The judge is asked a yes/no question about the record's request and, unless
+    ``include_response`` is false, its response, via the same built-in guidelines judge the
+    other scorers use; a record the judge deems inapplicable is scored ``not_applicable``.
+    Gates that judge the request alone (e.g. whether the request asks for a summarization)
+    should set ``include_response`` false: a long or summary-shaped response can otherwise
+    bias the verdict towards "applicable".
     """
 
     def applicable(inputs=None, outputs=None, **_kwargs: Any) -> bool:
+        context: dict[str, Any] = {"request": parse_inputs_to_str(inputs)}
+        if include_response:
+            context["response"] = parse_outputs_to_str(outputs)
         feedback = meets_guidelines(
             guidelines=[question],
-            context={
-                "request": parse_inputs_to_str(inputs),
-                "response": parse_outputs_to_str(outputs),
-            },
+            context=context,
             name="applicability",
             model=model,
         )

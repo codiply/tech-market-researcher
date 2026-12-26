@@ -9,3 +9,9 @@ indexing:
     created_by: evals
 logging:
   directory: .storage/evals/agent/logs
+supervisor:
+  memory:
+    store:
+      # Scope the agent's learned heuristics per eval user, so one record's writes cannot leak
+      # into another record's or run's agent memory. The eval user id is unique per record and run.
+      user_scoped_agent_memory: true

@@ -18,6 +18,11 @@ EVALS_MLFLOW_AGENT_MIXIN = "evals-mlflow"
 EVALS_PHOENIX_AGENT_MIXIN = "evals-phoenix"
 EVALS_SESSION_ID_PREFIX = "eval-"
 EVALS_RUN_NAME_PREFIX = "evals-"
+# Prefix of the session ids the replay helper runs previous-conversation turns under, so the
+# replay invocations are tagged apart from the evaluated conversation's traces.
+EVALS_REPLAY_SESSION_ID_PREFIX = "replay-"
+# Prefix of every evaluation's user id, before the record id and the run id.
+EVALS_USER_ID_PREFIX = "evals"
 
 
 class EvalsPlatform(str, Enum):

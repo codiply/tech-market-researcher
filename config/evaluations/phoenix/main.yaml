@@ -20,8 +20,8 @@ session_evaluators:
     enabled: true
   user_frustration:
     enabled: true
-# Record-level evaluators; they apply to the scripted examples only.
-# Keep these in alphabetical order.
+# Record-level evaluators; they apply to the scripted examples only, except `task_success`,
+# which scores every example. Keep these in alphabetical order.
 evaluators:
   completeness:
     enabled: true

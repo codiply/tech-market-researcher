@@ -5,8 +5,10 @@ conversation's turn traces by session id and hands the scorer the full trace lis
 built-in scorers judge the conversation on their own terms; the custom
 ``session_expected_facts`` and ``session_guidelines`` scorers judge the rendered
 transcript against the record's expected facts and guidelines, mirroring the
-record-level conversation scorers for scripted records. Every scorer is wrapped in an
-applicability gate that returns ``not_applicable`` for sessions it cannot score.
+record-level conversation scorers for scripted records, and ``user_frustration`` maps
+MLflow's built-in three-way verdict onto a yes/no rating so it reaches the aggregated run
+metrics. Every scorer is wrapped in an applicability gate that returns ``not_applicable``
+for sessions it cannot score.
 """
 
 import json
@@ -14,7 +16,7 @@ from collections.abc import Callable, Sequence
 from enum import Enum
 from typing import Any
 
-from mlflow.entities import Expectation
+from mlflow.entities import Expectation, Feedback
 from mlflow.genai.judges import meets_guidelines
 from mlflow.genai.scorers import (
     ConversationalSafety,
@@ -264,19 +266,33 @@ def _build_session_guidelines_scorers(config: MlflowEvaluationConfig) -> list[Wr
 
 
 def _build_user_frustration_scorers(config: MlflowEvaluationConfig) -> list[WrappedScorer]:
-    """Build the `user_frustration` scorer(s), if enabled."""
+    """Build the `user_frustration` scorer(s), if enabled.
+
+    Wraps MLflow's built-in three-way frustration verdict ("none"/"resolved"/"unresolved").
+    MLflow aggregates only booleans, numbers and yes/no ratings into the run-level metrics
+    (the per-scorer means over every session), so the built-in three-way string would be
+    recorded per session but never contribute to the run's scores. Any frustration
+    ("resolved" or "unresolved") maps to "yes", "none" to "no"; the judge's rationale is
+    carried over.
+    """
     scorer_config = config.session_scorers.user_frustration
     if not scorer_config.enabled:
         return []
-    return [
-        wrap_session_scorer(
-            UserFrustration(
-                model=judge_model(config, scorer_config),
-                timeout=SCORER_TIMEOUT_SECONDS,
-            ),
-            always_applicable,
-        )
-    ]
+    frustration = UserFrustration(model=judge_model(config, scorer_config), timeout=SCORER_TIMEOUT_SECONDS)
+
+    @scorer(
+        name="user_frustration",
+        description="Scores whether the user showed frustration during the conversation.",
+        timeout=SCORER_TIMEOUT_SECONDS,
+    )
+    def user_frustration(session=None):
+        feedback = frustration.run(session=session)
+        if isinstance(feedback, Feedback):
+            feedback.value = "no" if str(feedback.value) == "none" else "yes"
+            return feedback
+        return "no" if str(feedback) == "none" else "yes"
+
+    return [wrap_session_scorer(user_frustration, always_applicable)]
 
 
 # The scorers builder per scorer type, referenced by name. Keep these in alphabetical order.

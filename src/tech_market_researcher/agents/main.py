@@ -12,12 +12,13 @@ from langchain_core.messages import BaseMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph.state import CompiledStateGraph
+from langgraph.store.postgres.aio import AsyncPostgresStore
 from pydantic import ConfigDict
 
 from tech_market_researcher.capabilities.builders import (
-    build_middleware_list,
+    build_agent_middlewares,
+    build_agent_tools,
     build_subagents,
-    build_tool_list,
     render_available_tools,
 )
 from tech_market_researcher.core.agent_backend import build_agent_backend
@@ -37,6 +38,11 @@ from tech_market_researcher.core.constants import (
 )
 from tech_market_researcher.core.debug_dumps import write_debug_dumps
 from tech_market_researcher.core.logging_setup import setup_agent_logging
+from tech_market_researcher.core.memory import (
+    build_memory_permissions,
+    build_memory_routes,
+    create_memory_store,
+)
 from tech_market_researcher.core.models import build_chat_model
 from tech_market_researcher.core.observability import agent_trace_context, setup_observability
 from tech_market_researcher.core.skills import materialize_skill_bundles
@@ -182,12 +188,13 @@ async def _build_deep_agent(
     skills: list[str],
 ) -> BuildDeepAgentResponse:
     """Build the capability toolset, the middleware stack and the deep agent."""
-    capability_toolset = await build_tool_list(config)
-    middleware_container = build_middleware_list(config, capability_toolset)
+    capability_toolset, tools = await build_agent_tools(config, checkpointer, model)
+    middleware_container = build_agent_middlewares(config, capability_toolset, backend)
+    memory_permissions = build_memory_permissions(config.supervisor.memory)
     agent = create_deep_agent(
         model=model,
         system_prompt=config.supervisor.system_prompt,
-        tools=capability_toolset.flattened_tools(),
+        tools=tools,
         middleware=middleware_container.middleware_list,
         subagents=build_subagents(config, config.supervisor.subagents, capability_toolset, model, middleware_container)
         or None,
@@ -195,12 +202,31 @@ async def _build_deep_agent(
         checkpointer=checkpointer,
         skills=skills or None,
         backend=backend,
+        permissions=memory_permissions or None,
     )
     return BuildDeepAgentResponse(
         agent=agent,
         rubric=middleware_container.rubric,
         available_tools=render_available_tools(agent_bound_tools(agent)),
     )
+
+
+async def _build_memory_store_and_routes(
+    config: ApplicationConfig,
+) -> tuple[dict[str, BackendProtocol], list[AsyncReleasableResource]]:
+    """Create the memory store (when enabled) and the composite backend's memory routes.
+
+    The store reuses the checkpointer's postgres connection (validated to be postgres whenever memory
+    needs it), keeping its own schema.
+    """
+    memory = config.supervisor.memory
+    resources: list[AsyncReleasableResource] = []
+    store: AsyncPostgresStore | None = None
+    if memory.store.enabled:
+        assert config.supervisor.checkpointer.postgres is not None
+        store, store_resource = await create_memory_store(config.supervisor.checkpointer.postgres, memory.store)
+        resources.append(store_resource)
+    return build_memory_routes(memory, store), resources
 
 
 async def create_agent(
@@ -234,7 +260,9 @@ async def create_agent(
     try:
         checkpointer_wrapper = await get_checkpointer(config.supervisor.checkpointer)
         async_releasable_resources.append(checkpointer_wrapper)
-        backend, backend_resources = build_agent_backend(config.supervisor.backend)
+        memory_routes, memory_resources = await _build_memory_store_and_routes(config)
+        async_releasable_resources.extend(memory_resources)
+        backend, backend_resources = build_agent_backend(config.supervisor.backend, memory_routes)
         async_releasable_resources.extend(backend_resources)
         skills = materialize_skill_bundles(backend, config.supervisor.skill_bundles)
         built_agent = await _build_deep_agent(config, model, checkpointer_wrapper.checkpointer, backend, skills)

@@ -24,6 +24,10 @@ SKILLS_FILE_NAME = "skills.md"
 
 # On-disk directory the agent's filesystem tools are rooted at (virtual mode).
 AGENT_BACKEND_ROOT_DIR = Path(".storage/agent/backend")
+# Default persistent memory locations. The files root is the agent's own storage area; the policy
+# directory is a repo asset shipped with the agent.
+AGENT_MEMORY_ROOT_DIR = Path(".storage/agent/memory")
+AGENT_MEMORY_POLICY_DIR = Path("assets/memory-policy")
 # Defaults for the agent's file logging (see LoggingConfig).
 AGENT_DEFAULT_LOGS_DIR = Path(".storage/agent/logs")
 AGENT_DEFAULT_LOG_LEVEL = "INFO"
@@ -52,6 +56,36 @@ DEFAULT_CONFIG_NAME = "dev"
 # Checkpoint keys for tagging conversations per user.
 AGENT_CHECKPOINT_THREAD_ID_KEY = "thread_id"
 AGENT_CHECKPOINT_USER_ID_METADATA_KEY = "tech_market_researcher.user_id"
+
+# Memory route prefixes on the composite backend. The composite backend matches routes by longest
+# prefix, so the store routes and the per-user files route never collide.
+AGENT_MEMORY_USERS_ROUTE = "/memories/users/"
+AGENT_MEMORY_STORE_USER_ROUTE = "/memories/store/user/"
+AGENT_MEMORY_STORE_AGENT_ROUTE = "/memories/store/agent/"
+
+# The org-level policy memory is read-only for the agent: deny every write operation below this
+# route. Globstar matching (wcmatch) lets the pattern cover files and nested directories alike.
+AGENT_MEMORY_POLICY_ROUTE = "/memories/policy/"
+AGENT_MEMORY_POLICY_WRITE_DENY_PATTERN = "/memories/policy/**"
+
+# Memory sources injected into the agent's system prompt by the memory middleware. The store and
+# policy sources are static; the user-file sources carry the {user_id} placeholder, which the
+# middleware resolves per invocation from the runtime context.
+AGENT_MEMORY_USER_ID_PLACEHOLDER = "{user_id}"
+AGENT_MEMORY_USER_FILE_NAMES = ("interests.md", "portfolio.md", "preferences.md")
+AGENT_MEMORY_STORE_USER_SOURCE = AGENT_MEMORY_STORE_USER_ROUTE + "AGENTS.md"
+AGENT_MEMORY_STORE_AGENT_SOURCE = AGENT_MEMORY_STORE_AGENT_ROUTE + "AGENTS.md"
+AGENT_MEMORY_POLICY_SOURCE = AGENT_MEMORY_POLICY_ROUTE + "AGENTS.md"
+
+# Store namespaces for the semantic memory. User memory is scoped per user; agent memory (learned
+# heuristics) is shared across the whole agent deployment.
+AGENT_MEMORY_STORE_USERS_NAMESPACE = ("memories", "users")
+AGENT_MEMORY_STORE_AGENTS_NAMESPACE = ("memories", "agents")
+
+# Episodic recall (search_past_conversations) limits, in characters: the per-message truncation for
+# the ranking prompt digest and for the tool result the agent sees.
+AGENT_EPISODIC_RECALL_DIGEST_MAX_CHARS = 400
+AGENT_EPISODIC_RECALL_RESULT_MAX_CHARS = 600
 
 DEFAULT_USER_ID = "codiply"
 DEFAULT_TIME_ZONE = "Europe/Madrid"

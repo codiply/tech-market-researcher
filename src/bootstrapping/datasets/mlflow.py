@@ -68,6 +68,14 @@ def to_mlflow_record(record: DatasetRecord) -> MlflowDatasetRecord:
     # expectations are the judged criteria.
     if record.max_turns is not None:
         tags["max_turns"] = str(record.max_turns)
+    # A record's previous conversations are replayed for its user before the evaluated
+    # conversation. MLflow tags are str -> str, so the structured conversations are serialized
+    # as JSON and parsed back by the harness; keeping them out of inputs means the simulator
+    # never sees them.
+    if record.previous_conversations:
+        tags["previous_conversations"] = json.dumps(
+            [conversation.model_dump() for conversation in record.previous_conversations]
+        )
     return MlflowDatasetRecord(
         inputs=record.input.dump(),
         expectations=expectations,

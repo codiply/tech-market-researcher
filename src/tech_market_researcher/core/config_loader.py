@@ -529,15 +529,20 @@ class ConfigLoader(Generic[ConfigT]):
 
         The target is emptied and the staged contents are copied in. The copy is not atomic, so a
         reader may briefly see an empty or partially populated debug dir; the swap is serialized per
-        instance, so concurrent loads on the same loader cannot interleave.
+        instance, so concurrent loads on the same loader cannot interleave. A swap that fails is logged
+        and swallowed, so a debug dump that cannot be written never fails the config load.
         """
         debug_dir = self._params.debug_dir_path
         if debug_dir is None:
             return
-        with self._swap_lock:
-            if debug_dir.exists():
-                shutil.rmtree(debug_dir)
-            shutil.copytree(staging_dir, debug_dir)
+        try:
+            with self._swap_lock:
+                if debug_dir.exists():
+                    shutil.rmtree(debug_dir)
+                shutil.copytree(staging_dir, debug_dir)
+        except OSError:
+            logger.warning("Could not replace the debug dir with the latest dump: %s", debug_dir, exc_info=True)
+            return
         logger.info("Replaced the debug dir with the latest dump: %s", debug_dir)
 
     def list_config_names(self) -> list[str]:

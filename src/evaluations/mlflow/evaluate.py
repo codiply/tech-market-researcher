@@ -2,23 +2,31 @@
 
 import asyncio
 import fnmatch
+import json
 import logging
+import math
 import os
 import threading
 from collections.abc import Callable, Sequence
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from typing import Any
 
 import mlflow
 from mlflow.entities import DatasetRecord
 from mlflow.genai import ConversationSimulator
+from mlflow.genai.evaluation.entities import EvaluationResult
 from mlflow.genai.scorers import Scorer
+from mlflow.pyfunc.context import Context, get_prediction_context, set_prediction_context
 from mlflow.tracing.processor.base_mlflow import flush_all_batch_processors
-from pydantic import Field
+from opentelemetry import context as otel_context
+from pydantic import ConfigDict, Field
 
-from evaluations.common.constants import EVALS_RUN_NAME_PREFIX, EVALS_SESSION_ID_PREFIX
+from evaluations.common.constants import EVALS_RUN_NAME_PREFIX, EVALS_SESSION_ID_PREFIX, EVALS_USER_ID
 from evaluations.common.conversation import ensure_checkpointer, is_goal_record, run_conversation
+from evaluations.common.eval_user import build_eval_user_id
 from evaluations.common.filtering import format_record_list, matches_any_pattern
+from evaluations.common.replay import replay_previous_conversations
 from evaluations.common.runtime_context import build_runtime_context
 from evaluations.mlflow.configuration import HarnessConfig, MlflowEvaluationConfig
 from evaluations.mlflow.scorers.builders import ScorerType, build_scorers_list
@@ -43,21 +51,34 @@ def _find_dataset(client: mlflow.MlflowClient, experiment_id: str, name: str):
 
 
 async def _predict_fn_for(
-    agent: TechMarketResearcherAgent, messages: list[dict[str, str]], context: dict[str, str]
+    agent: TechMarketResearcherAgent,
+    messages: list[dict[str, str]],
+    context: dict[str, str],
+    prediction_context: Context | None = None,
 ) -> dict[str, Any]:
     """Run the record's turns as one agent session and return the full transcript.
 
     The result is the ``{"messages": [transcript]}`` shape: MLflow's built-in scorers parse the
     last message (the final reply), and the conversation scorers read the whole transcript
     (see the conversation scorers in evaluations/mlflow/scorers/conversation.py).
+
+    ``prediction_context`` is the harness's prediction context captured on the calling thread;
+    the agent runs on its own loop thread where the context is not set, so it is re-established
+    here for the duration of the run, letting the harness find the run's trace by its request
+    id to attach the assessments to.
     """
-    result = await run_conversation(agent, {"messages": messages, "context": context})
+    guard = set_prediction_context(prediction_context) if prediction_context is not None else nullcontext()
+    with guard:
+        result = await run_conversation(agent, {"messages": messages, "context": context})
     return {"messages": result["conversation"]}
 
 
-def _run_name() -> str:
-    """Build the MLflow run name for an evaluation, e.g. evals-20261108-103015."""
-    return f"{EVALS_RUN_NAME_PREFIX}{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')}"
+def _run_name(run_id: str) -> str:
+    """Build the MLflow run name for an evaluation, e.g. evals-20261108-103015-a1b2c3d4.
+
+    The run id keeps concurrent runs' names distinct even when they start in the same second.
+    """
+    return f"{EVALS_RUN_NAME_PREFIX}{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')}-{run_id}"
 
 
 def _apply_harness_env(harness: HarnessConfig) -> None:
@@ -156,6 +177,51 @@ def _is_goal_record(record: DatasetRecord) -> bool:
     return is_goal_record(record.inputs)
 
 
+def _eval_user_id(record: DatasetRecord, run_id: str) -> str:
+    """The eval user id for a record, derived from its unique id tag and the run id.
+
+    The id encodes the record, so the record runs as its own user and its memory cannot leak from
+    another record or run. Falls back to the default evals user when the record carries no unique
+    id tag (the tag is always set at bootstrap, so this is only a safety net).
+    """
+    unique_id = (record.tags or {}).get("unique_id")
+    if not unique_id:
+        return EVALS_USER_ID
+    return build_eval_user_id(unique_id, run_id)
+
+
+def _record_previous_conversations(record: DatasetRecord) -> list[dict[str, str]]:
+    """The record's previous conversations, parsed from its JSON tag (empty when absent)."""
+    raw = (record.tags or {}).get("previous_conversations")
+    if not raw:
+        return []
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError:
+        logger.warning("Record %s has a malformed previous_conversations tag; ignoring it.", _unique_id(record))
+        return []
+    if not isinstance(parsed, list):
+        logger.warning("Record %s has a non-list previous_conversations tag; ignoring it.", _unique_id(record))
+        return []
+    return [conversation for conversation in parsed if isinstance(conversation, dict)]
+
+
+def _unique_id(record: DatasetRecord) -> str | None:
+    """The record's unique id tag, if any."""
+    return (record.tags or {}).get("unique_id")
+
+
+def _record_context_with_user(record: DatasetRecord, run_id: str) -> dict[str, str]:
+    """The record's input context with the eval user id injected when the record sets none.
+
+    A record that explicitly sets its own ``user_id`` keeps its value (the record context wins);
+    injection only fills the default.
+    """
+    context = dict((record.inputs or {}).get("context") or {})
+    context.setdefault("user_id", _eval_user_id(record, run_id))
+    return context
+
+
 async def _simulated_turn(
     agent: TechMarketResearcherAgent,
     messages: list[dict[str, str]],
@@ -182,24 +248,85 @@ async def _simulated_turn(
     return {"messages": [*messages, {ROLE_KEY: ASSISTANT_ROLE, "content": reply}]}
 
 
-def _flush_simulated_turn_trace() -> None:
-    """Register the turn's trace with the server before the simulator logs expectations on it.
+def _flush_trace_exports() -> None:
+    """Register the current trace's pending spans with the server before anything reads it back.
 
-    The agent runs on a dedicated thread, so MLflow defers the trace's full export until a
+    The agent runs on a dedicated thread, so MLflow defers a trace's full export until a
     later span of the same trace is exported; with no such span, the trace would only be
-    registered at shutdown, and the simulator's log_expectation call would 404. Ending a
-    no-op span on the current trace forces the deferred export; the flushes then drain the
-    remaining queues. Logging is synchronous inside the evaluation harness, so the trace
-    is registered with the server on return.
+    registered at shutdown, and a reader (the simulator's log_expectation call, or the
+    harness's trace lookup after predict_fn returns) would miss it. Ending a no-op span on
+    the current trace forces the deferred export; the flushes then drain the remaining
+    queues. Logging is synchronous inside the evaluation harness, so the trace is registered
+    with the server on return.
     """
     flush_all_batch_processors()
     mlflow.flush_trace_async_logging()
 
 
+def _aggregatable_value(value: Any) -> float | None:
+    """Cast one scorer feedback value the way MLflow's metric aggregation does, or None to exclude it.
+
+    Mirrors ``mlflow.genai.scorers.aggregation``: booleans and numbers aggregate as-is, only
+    yes/no ratings map to numbers, and every other value (e.g. ``not_applicable``) is dropped.
+    """
+    if isinstance(value, bool):
+        return float(value)
+    if isinstance(value, int | float):
+        if isinstance(value, float) and math.isnan(value):
+            # A missing cell in the result DataFrame; excluded so it cannot poison the combined mean.
+            return None
+        return float(value)
+    if isinstance(value, str) and value.lower() in ("yes", "no"):
+        return 1.0 if value.lower() == "yes" else 0.0
+    return None
+
+
+def _log_combined_session_metrics(results: Sequence[EvaluationResult]) -> None:
+    """Re-log the session scorers' means across all turn-cap groups.
+
+    Each group's ``mlflow.genai.evaluate`` call logs its own run-level metrics, so with more
+    than one group the last group's means would silently replace the others'. Combine every
+    group's per-session values and overwrite the means with the run-wide ones, casting each
+    value the way MLflow's own aggregation does so the numbers match what the scorers logged.
+    """
+    if len(results) < 2:
+        return
+    values_by_scorer: dict[str, list[float]] = {}
+    for result in results:
+        result_df = result.result_df
+        if result_df is None:
+            logger.warning("Skipping metric combination for a turn-cap group without a result DataFrame.")
+            continue
+        for column in result_df.columns:
+            if not column.endswith("/value"):
+                continue
+            scorer_name = column[: -len("/value")]
+            for value in result_df[column].tolist():
+                cast = _aggregatable_value(value)
+                if cast is not None:
+                    values_by_scorer.setdefault(scorer_name, []).append(cast)
+    combined = {f"{name}/mean": sum(values) / len(values) for name, values in values_by_scorer.items()}
+    if not combined:
+        return
+    mlflow.log_metrics(combined)
+    logger.info("Re-logged %d session metric(s) combined across %d turn-cap group(s).", len(combined), len(results))
+
+
+class EvalAgentParams(BasePydanticModel):
+    """The agent, the dedicated event loop it was created on, and the evaluation's run id."""
+
+    # TechMarketResearcherAgent and AbstractEventLoop are not pydantic-compatible types,
+    # so skip schema generation for them.
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    agent: TechMarketResearcherAgent
+    loop: asyncio.AbstractEventLoop
+    run_id: str
+
+
 def _run_simulated_part(
     config: MlflowEvaluationConfig,
-    agent: TechMarketResearcherAgent,
-    agent_loop: asyncio.AbstractEventLoop,
+    eval_agent: EvalAgentParams,
     records: list[DatasetRecord],
     scorer_filters: Sequence[str] = (),
 ) -> None:
@@ -214,7 +341,7 @@ def _run_simulated_part(
     immediately after predict_fn returns. The agent runs on a dedicated thread, so
     MLflow defers the trace's registration with the server until that thread's spans
     end; predict_fn forces that registration before returning (see
-    _flush_simulated_turn_trace) to close the race.
+    _flush_trace_exports) to close the race.
     """
     if not records:
         return
@@ -231,7 +358,13 @@ def _run_simulated_part(
     groups: dict[int, list[dict[str, Any]]] = {}
     for record in records:
         max_turns = _record_max_turns(record, simulator_config.max_turns)
-        groups.setdefault(max_turns, []).append({**record.inputs, "expectations": record.expectations})
+        groups.setdefault(max_turns, []).append(
+            {
+                **record.inputs,
+                "context": _record_context_with_user(record, eval_agent.run_id),
+                "expectations": record.expectations,
+            }
+        )
     # One runtime context per simulated session, created lazily on the first turn.
     sessions: dict[str, AgentRuntimeContext] = {}
 
@@ -241,16 +374,17 @@ def _run_simulated_part(
         # so the coroutine is dispatched there and its result awaited.
         mlflow_session_id = context["mlflow_session_id"]
         result = asyncio.run_coroutine_threadsafe(
-            _simulated_turn(agent, messages, mlflow_session_id, sessions, context), agent_loop
+            _simulated_turn(eval_agent.agent, messages, mlflow_session_id, sessions, context), eval_agent.loop
         ).result()
         # The simulator collects the trace active on its own thread, which is this one; record
         # the turn's exchange on it so the session scorers can read the conversation back.
         with mlflow.start_span(name="simulated turn") as span:
             span.set_inputs({"messages": messages})
             span.set_outputs(result)
-        _flush_simulated_turn_trace()
+        _flush_trace_exports()
         return result
 
+    group_results: list[EvaluationResult] = []
     for max_turns, test_cases in sorted(groups.items()):
         logger.info(
             "Simulating %d conversation(s) with the user model 'gateway:/%s' (max %d turn(s)).",
@@ -263,26 +397,58 @@ def _run_simulated_part(
             max_turns=max_turns,
             user_model=f"gateway:/{simulator_config.user_model_name}",
         )
-        mlflow.genai.evaluate(data=simulator, predict_fn=predict_fn, scorers=session_scorers)
+        group_results.append(mlflow.genai.evaluate(data=simulator, predict_fn=predict_fn, scorers=session_scorers))
+    _log_combined_session_metrics(group_results)
 
 
 def _run_scripted_part(
     config: MlflowEvaluationConfig,
-    agent: TechMarketResearcherAgent,
-    agent_loop: asyncio.AbstractEventLoop,
+    eval_agent: EvalAgentParams,
     records: list[DatasetRecord],
     scorer_filters: Sequence[str] = (),
 ) -> None:
     """Run the scripted records' turns as one agent session each, with the record-level scorers."""
-    data = [{"inputs": record.inputs, "expectations": record.expectations} for record in records if record.expectations]
+    data = [
+        {
+            "inputs": {**record.inputs, "context": _record_context_with_user(record, eval_agent.run_id)},
+            "expectations": record.expectations,
+        }
+        for record in records
+        if record.expectations
+    ]
     if not data:
         return
 
     def predict_fn(messages: list[dict[str, str]], context: dict[str, str]) -> dict[str, Any]:
-        """Run the record's turns as one agent session and return the full transcript."""
-        # The prediction must run on the agent loop, i.e. the loop the agent was created on,
-        # so the coroutine is dispatched there and its result awaited.
-        return asyncio.run_coroutine_threadsafe(_predict_fn_for(agent, messages, context), agent_loop).result()
+        """Run the record's turns as one agent session and return the full transcript.
+
+        The whole conversation runs inside a single MLflow trace: the harness expects one trace
+        per predict call and attaches the assessments to it, and the trace-based scorers (the
+        tool-call and retrieval ones) need every turn's spans, not just the last turn's. The
+        agent runs on its own loop thread, so the active trace context is captured here and
+        attached inside the coroutine dispatched there, nesting the agent's spans under the
+        root span.
+        """
+        prediction_context = get_prediction_context()
+        with mlflow.start_span(name="record run") as span:
+            span.set_inputs({"messages": messages, "context": context})
+            parent_context = otel_context.get_current()
+
+            async def run_record() -> dict[str, Any]:
+                token = otel_context.attach(parent_context)
+                try:
+                    return await _predict_fn_for(eval_agent.agent, messages, context, prediction_context)
+                finally:
+                    otel_context.detach(token)
+
+            # The prediction must run on the agent loop, i.e. the loop the agent was created on,
+            # so the coroutine is dispatched there and its result awaited.
+            result = asyncio.run_coroutine_threadsafe(run_record(), eval_agent.loop).result()
+            span.set_outputs(result)
+        # Register the trace with the server before the harness reads it back to attach the
+        # assessments, so the nested agent spans are not lost to a deferred export.
+        _flush_trace_exports()
+        return result
 
     # The judge runs against the AI Gateway endpoint of the active tracking server.
     scorers: list[Scorer] = build_scorers_list(config, scorer_filters)
@@ -294,8 +460,7 @@ def _run_scripted_part(
 
 def _run_harness(
     config: MlflowEvaluationConfig,
-    agent: TechMarketResearcherAgent,
-    agent_loop: asyncio.AbstractEventLoop,
+    eval_agent: EvalAgentParams,
     record_filters: Sequence[str] = (),
     scorer_filters: Sequence[str] = (),
 ) -> None:
@@ -307,7 +472,7 @@ def _run_harness(
     """
     # The run is started on this thread: MLflow's active run is thread-local, and
     # genai.evaluate reuses the active run, so the named run must be started here.
-    with mlflow.start_run(run_name=_run_name()):
+    with mlflow.start_run(run_name=_run_name(eval_agent.run_id)):
         experiment = mlflow.set_experiment(config.experiment_name)
         client = mlflow.MlflowClient()
         records = []
@@ -323,8 +488,26 @@ def _run_harness(
             len(goal_records),
             ", ".join(config.dataset_names),
         )
-        _run_scripted_part(config, agent, agent_loop, scripted_records, scorer_filters)
-        _run_simulated_part(config, agent, agent_loop, goal_records, scorer_filters)
+        _replay_previous_conversations(eval_agent, records)
+        _run_scripted_part(config, eval_agent, scripted_records, scorer_filters)
+        _run_simulated_part(config, eval_agent, goal_records, scorer_filters)
+
+
+def _replay_previous_conversations(eval_agent: EvalAgentParams, records: list[DatasetRecord]) -> None:
+    """Replay every record's previous conversations for its eval user, before the parts run.
+
+    The agent runs on a dedicated event loop, so each replay is dispatched there and awaited.
+    """
+    for record in records:
+        previous_conversations = _record_previous_conversations(record)
+        if not previous_conversations:
+            continue
+        asyncio.run_coroutine_threadsafe(
+            replay_previous_conversations(
+                eval_agent.agent, previous_conversations, _eval_user_id(record, eval_agent.run_id)
+            ),
+            eval_agent.loop,
+        ).result()
 
 
 class MlflowEvaluateParams(BasePydanticModel):
@@ -335,6 +518,7 @@ class MlflowEvaluateParams(BasePydanticModel):
     config_mutations_hooks: list[Callable[[ApplicationConfig], None]]
     record_filters: list[str] = Field(default_factory=list)
     scorer_filters: list[str] = Field(default_factory=list)
+    run_id: str
 
 
 def mlflow_evaluate(params: MlflowEvaluateParams) -> None:
@@ -364,7 +548,11 @@ def mlflow_evaluate(params: MlflowEvaluateParams) -> None:
             # free to service the agent calls the harness dispatches to it. The loop is
             # passed so those calls are dispatched to the same loop the agent was created on.
             await asyncio.to_thread(
-                _run_harness, config, agent, agent_loop, params.record_filters, params.scorer_filters
+                _run_harness,
+                config,
+                EvalAgentParams(agent=agent, loop=agent_loop, run_id=params.run_id),
+                params.record_filters,
+                params.scorer_filters,
             )
 
     asyncio.run_coroutine_threadsafe(_evaluate(), agent_loop).result()

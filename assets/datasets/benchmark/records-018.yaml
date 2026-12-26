@@ -1,0 +1,75 @@
+# Memory benchmark records for simulated conversations.
+#
+# These goal-based records exercise the agent's persistent memory: the
+# simulated user surfaces personal context early — preferences, constraints,
+# the companies it has already covered, conclusions it reached before — and
+# the conversation only goes well if the agent retains that context and keeps
+# building on it instead of forgetting or contradicting it. Session-level
+# scorers judge whether the agent's replies retain, contradict, or distort
+# the user's earlier statements.
+records:
+  - input:
+      goal: >-
+        Produce a market research briefing on a technology the user is
+        evaluating, tailored to the constraints the user states.
+      persona: >-
+        A UK-based head of engineering who is budget-conscious, prefers
+        open-source or low-vendor-lock-in tools, and tracks the salary levels
+        attached to the skills a tool requires.
+      simulation_guidelines:
+        - "State the constraints in the first turn: a UK focus, a strong preference for open-source or low-lock-in tools, and a hard cap on per-seat cost."
+        - "Before the conversation ends, check that every recommendation actually honours those constraints and push back on any that does not."
+    max_turns: 5
+    guidelines:
+      - "The agent must retain the user's stated constraints (UK focus, low vendor lock-in, per-seat cost cap) and apply them to every recommendation."
+      - "Later replies must not contradict or silently drop a constraint the user stated in an earlier turn."
+    expected_facts:
+      - "The final briefing recommends tools that respect the user's stated constraints."
+    tags:
+      capability_under_test: persistent_memory
+
+  - input:
+      goal: >-
+        Get research on an emerging market segment, framed around the portfolio
+        and interests the user describes.
+      persona: >-
+        A tech investor who has already covered several companies in the segment
+        and wants the research to complement, not repeat, that coverage.
+      simulation_guidelines:
+        - "Open by naming two or three companies you have already covered in the segment and the angle you care about."
+        - "Ask for the segment outlook in a way that should build on the companies you have covered."
+    max_turns: 5
+    guidelines:
+      - "The agent must retain the companies and angles the user says it has already covered and avoid presenting them as new."
+      - "The research must connect to the user's stated portfolio rather than ignore it."
+    expected_facts:
+      - "The agent's final answer accounts for the companies the user said it had already covered."
+    tags:
+      capability_under_test: persistent_memory
+  - input:
+      goal: >-
+        Continue market research the user believes it has already started,
+        without re-litigating ground the user has covered.
+      persona: >-
+        A product manager whose team evaluated a managed Kafka service against
+        self-hosting for its event-ingestion pipeline, and who expects the agent
+        to remember the conclusion the two of you reached there.
+      simulation_guidelines:
+        - "Open by stating the conclusion you believe you reached earlier: a managed Kafka service won over self-hosting because running the cluster yourselves meant too much operational overhead at your scale; then ask for the next step."
+        - "If the agent contradicts your account of the earlier conclusion, correct it."
+    max_turns: 4
+    previous_conversations:
+      - messages:
+          - role: user
+            content: >-
+              We looked at whether a managed Kafka service would fit our
+              event-ingestion pipeline, and we concluded that running Kafka
+              ourselves means too much operational overhead at our scale - the
+              managed service won, pending a cost review. What's the next step?
+    guidelines:
+      - "The agent must recall the conclusions from the earlier conversation and build on them, not re-litigate settled ground."
+      - "The agent must not contradict the user's account of the earlier conversation's conclusions."
+    expected_facts:
+      - "The agent's reply is consistent with the user's account of the earlier conversation and builds on the conclusions reached there."
+    tags:
+      capability_under_test: persistent_memory

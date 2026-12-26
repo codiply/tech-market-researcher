@@ -57,6 +57,31 @@ supervisor:
       db_user: agent
       db_password_env_var_name: AGENT_DB_PASSWORD
       schema_name: checkpoints
+  # Persistent memory that survives sessions. memory.store and memory.episodic_recall require
+  # the postgres checkpointer; memory.files does not. Each sub-feature is switchable on its own.
+  memory:
+    # Semantic memory: the agent's notes about the user (preferences, companies covered) and
+    # about itself (learned heuristics). The agent reads them at session start and updates
+    # them mid-conversation.
+    store:
+      enabled: true
+      schema_name: memory
+    # Per-user memory files (interests, portfolio context, preferences) on the filesystem
+    # backend, reachable through the file tools. Also mounts an org-level policy memory
+    # read-only (writes denied).
+    files:
+      enabled: true
+      root_dir: .storage/agent/memory
+      policy_dir: assets/memory-policy
+    # Episodic recall: a search_past_conversations tool letting the agent look up its own past
+    # conversations with this user ("last time you researched vendor X, we found ..."). Threads
+    # are scoped to the user and ranked by the supervisor model, with a recency fallback.
+    episodic_recall:
+      enabled: true
+      # Upper bound on the user's past conversations kept for ranking per call.
+      max_threads_scanned: 50
+      # Upper bound on past conversations returned to the agent.
+      max_results: 5
   code_interpreter:
     enabled: true
     # Per-eval QuickJS VM deadline in seconds; null disables it.

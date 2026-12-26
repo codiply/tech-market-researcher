@@ -87,6 +87,40 @@ supervisor:
 
 The per-capability `include_in_interpreter` flags expose the capability's tools to the REPL's programmatic tool calling. They are ignored (a warning is logged) when the code interpreter itself is disabled.
 
+## Persistent memory
+
+The agent remembers its users across sessions through three independently switchable sub-features under `supervisor.memory`. `store` and `episodic_recall` reuse the postgres checkpointer's connection, so enabling either on a non-postgres checkpointer fails config validation at startup with an error naming the missing dependency. `files` is filesystem-based and has no such requirement.
+
+The *Storage layout* table in design.md (Persistent memory) lists every schema and folder these sub-features use, which are read-only for the agent, and which are updated during a conversation.
+
+- `store` — semantic memory on the agent's Postgres via deepagents' `MemoryMiddleware` and `StoreBackend`. It keeps its own schema (`schema_name`, default `memory`) so memory rows never mix with checkpoint rows, and holds two `AGENTS.md` documents: a per-user one (preferences, companies covered) under a user namespace, and an agent-scoped one (learned heuristics) shared across the deployment. `user_scoped_agent_memory` (default `false`) scopes that agent-scoped document per user instead — the evals set it `true` so one record's learned heuristics cannot leak into another record's or run's. The agent reads both at session start and updates them mid-conversation.
+- `files` — per-user memory files (`interests.md`, `portfolio.md`, `preferences.md`) on the filesystem backend under `root_dir`, plus an org-level policy memory under `policy_dir`. Both are mounted through the composite backend under `/memories/`, so the file tools reach them like any other path. The policy memory is read-only — a filesystem permission denies writes to `/memories/policy/**`. `policy_dir` must exist, or the agent fails at startup; the policy content is its `AGENTS.md`.
+- `episodic_recall` — a `search_past_conversations` tool for looking up the agent's own past conversations with the same user ("last time you researched vendor X, we found ..."). Threads are scoped to the current user and ranked by the supervisor's model for relevance, falling back to recency when the ranking model is unavailable.
+
+```yaml
+supervisor:
+  memory:
+    store:
+      enabled: true
+      # Dedicated Postgres schema; must be a plain SQL identifier.
+      schema_name: memory
+      # Scope the agent's learned heuristics per user instead of sharing one document.
+      user_scoped_agent_memory: false
+    files:
+      enabled: true
+      root_dir: .storage/agent/memory
+      # Org-level read-only policy memory (a repo asset).
+      policy_dir: assets/memory-policy
+    episodic_recall:
+      enabled: true
+      # Upper bound on the user's past conversations kept for ranking per call.
+      max_threads_scanned: 50
+      # Upper bound on past conversations returned to the agent.
+      max_results: 5
+```
+
+Each sub-feature defaults to `enabled: false`; omit its section or set `enabled: false` to disable it. The common agent config enables all three.
+
 ## Rubric-gated reports
 
 The rubric gate adds runtime self-correction to the supervisor: a grader model judges each response against configured criteria and feeds the failures back to the agent, which revises until the grader is satisfied or the iteration cap is reached. `supervisor.rubric.enabled` turns the gate on or off; when it is off, the settings below have no effect. The criteria the common config ships with describe what "done" looks like for a market report (structure, cited sources, quantified claims, vendor coverage); they apply only to report-shaped responses, so greetings and clarifying questions are never gated:

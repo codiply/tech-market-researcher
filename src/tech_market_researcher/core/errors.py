@@ -27,3 +27,7 @@ class ToolExecutionError(BaseTechMarketResearcherError):
 
 class AgentBackendError(BaseTechMarketResearcherError):
     """Raised when the agent's backend does not support a required operation, or an operation on it fails."""
+
+
+class MemoryError(BaseTechMarketResearcherError):  # pylint: disable=redefined-builtin
+    """Raised when persistent memory cannot be set up, or a memory operation fails."""

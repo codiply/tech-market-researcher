@@ -1,5 +1,7 @@
 """Run evaluations of the tech market researcher agent."""
 
+from uuid import uuid4
+
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -34,6 +36,9 @@ def _update_config(config: ApplicationConfig) -> None:
 def main() -> None:
     """Entry point for the evaluations CLI."""
     eval_args = get_args(EvalsCommandLineArguments)
+    # One run id per process, generated here and propagated through the harness and the
+    # cleanup: every eval user id and run name carries it, so runs never share memory.
+    run_id = uuid4().hex[:8]
     # The agent is created by the platform runner, on the event loop it runs the agent on.
     agent_args = eval_args.as_agent_args()
     # The shared evals mixin is injected into the agent config loader so eval runs write their
@@ -51,6 +56,7 @@ def main() -> None:
                     config_mutations_hooks=[_update_config],
                     record_filters=eval_args.record_filters,
                     scorer_filters=eval_args.evaluator_filters,
+                    run_id=run_id,
                 )
             )
         elif eval_args.platform == EvalsPlatform.PHOENIX:
@@ -63,6 +69,7 @@ def main() -> None:
                     config_mutations_hooks=[_update_config],
                     record_filters=eval_args.record_filters,
                     evaluator_filters=eval_args.evaluator_filters,
+                    run_id=run_id,
                 )
             )
         else:
@@ -70,7 +77,7 @@ def main() -> None:
     finally:
         # Evals pollute the evals vector store, so delete the collections the agent tagged
         # during the run, even when the evaluation itself failed.
-        cleanup_evals_collections(agent_args)
+        cleanup_evals_collections(agent_args, run_id)
 
 
 if __name__ == "__main__":

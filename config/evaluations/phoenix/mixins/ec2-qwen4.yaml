@@ -4,6 +4,8 @@ simulator:
 harness:
   max_concurrent: 10
   task_timeout_seconds: 600
-  # A judge call hung on a dead gateway connection would otherwise stall for the full 600 s task
-  # timeout before the runner cancels and re-queues it; fail fast at the client instead.
-  llm_timeout_seconds: 300
+  # Bound a single judge or simulated-user call at the HTTP client. The heaviest tool_selection
+  # cases carry the whole conversation transcript into the judge prompt and can legitimately run
+  # past five minutes; ten leaves headroom while still failing a hung call at the client instead
+  # of leaving it to the runner's task timeout.
+  llm_timeout_seconds: 600

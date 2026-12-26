@@ -6,10 +6,13 @@ the single extension point for new record shape dimensions: it feeds both the
 dataset filters and the developer sample, and a filter config field may be
 declared for each dimension name.
 
-A dimension exists only for a record field that some evaluator or scorer
-consumes, so the developer sample guarantees every evaluator or scorer has at
-least one record to score. A record field no evaluator or scorer reads (e.g.
-tags, input context) gets no dimension.
+A dimension exists for a record field that the evaluation harness or a scorer
+consumes — either a scorer-read field (expected facts, guidelines, tags, input
+context) or a field the harness treats specially (e.g. previous conversations,
+which are replayed before the evaluated conversation), so the developer sample
+guarantees every evaluator, scorer, and harness behavior has at least one
+record to exercise. A record field nothing reads (e.g. free-form notes) gets no
+dimension.
 """
 
 from collections.abc import Callable
@@ -37,4 +40,5 @@ DIMENSION_MEMBERSHIP_PREDICATES: dict[DimensionName, MembershipPredicate] = {
     "has_seeded_history": lambda r: isinstance(r.input, MessageInput)
     and any(m.get(ROLE_KEY) == ASSISTANT_ROLE for m in r.input.messages),
     "has_source_documents": lambda r: len(r.source_documents) > 0,
+    "has_previous_conversations": lambda r: len(r.previous_conversations) > 0,
 }

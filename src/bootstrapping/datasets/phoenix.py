@@ -40,6 +40,14 @@ def to_phoenix_example(record: DatasetRecord) -> PhoenixExample:
         metadata["tags"] = record.tags
     if record.source_documents:
         metadata["source_documents"] = record.source_documents
+    # The example's unique id, used by the eval harness to derive the record's eval user id.
+    metadata["unique_id"] = record.unique_id
+    # A record's previous conversations are replayed for its user before the evaluated
+    # conversation; carried as example metadata so the harness can read them back.
+    if record.previous_conversations:
+        metadata["previous_conversations"] = [
+            conversation.model_dump() for conversation in record.previous_conversations
+        ]
     # A goal-based record's max_turns cap is stored as example metadata, not as an expectation:
     # the harness reads it as run metadata to bound the simulated conversation, mirroring the
     # MLflow harness reading the record's max_turns tag.

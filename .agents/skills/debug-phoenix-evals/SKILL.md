@@ -13,10 +13,11 @@ All access is through the Phoenix client / REST API only. Do not connect to or q
 
 1. Determine which experiment to inspect:
    - **User provided an experiment name or id** → inspect that experiment.
+   - **User asked for the latest experiment and does not want a fresh one** → resolve it from the server, never from saved logs: the fetch script with no argument fetches the most recently created `evals-` experiment. Saved logs under `.debug/` only cover runs made through this workflow; the user or another session may have run evaluations since the last saved log, possibly with a different configuration. If the latest experiment has failed or missing runs, that incompleteness is itself a finding — analyze it; do not silently fall back to an older experiment.
    - **Otherwise, run a fresh evaluation first**:
      - Make sure the docker compose stack is up: `./stack.sh ps`; if not, `./stack.sh up -d`.
      - Confirm the evaluation dataset has been bootstrapped (fresh stacks run the bootstrap automatically; re-run with `./stack.sh bootstrap` if a dataset is missing).
-     - Run the evaluation from the repo root: `uv run evals --platform phoenix`. Honor flags the user gave, e.g. `--evals-config-name`, `--agent-config-name`, `--example-filter`, `--evaluator-filter`; otherwise use the defaults. This blocks until the experiment finishes; the experiment is named `evals-<timestamp>` and is attached to the dataset named in the evaluation config (`config/evaluations/phoenix/<name>.yaml`).
+     - Run the evaluation from the repo root: `uv run evals --platform phoenix`. Honor flags the user gave, e.g. `--evals-config-name`, `--agent-config-name`, `--example-filter`, `--evaluator-filter`; otherwise use the defaults. This blocks until the experiment finishes; the experiment is named `evals-<timestamp>-<run_id>` and is attached to the dataset named in the evaluation config (`config/evaluations/phoenix/<name>.yaml`).
      - Always save the evaluation's output to a log file, so you can go back to it without re-running: `mkdir -p .debug/evals/phoenix && uv run evals --platform phoenix 2>&1 | tee .debug/evals/phoenix/eval-$(date +%Y%m%d-%H%M%S).log`. Evaluation runs are expensive (agent runs plus judge calls).
      - Note the experiment name or id the evaluation prints, so the experiment can be fetched later by id instead of relying on "most recent".
 2. Fetch the experiment data (from the repo root):
@@ -25,7 +26,7 @@ All access is through the Phoenix client / REST API only. Do not connect to or q
    uv run python .agents/skills/debug-phoenix-evals/scripts/fetch_evals_experiment.py [experiment_name_or_id]
    ```
 
-   - Pass the experiment name/id the user gave; with no argument the script fetches the most recently created experiment whose name starts with `evals-` — which is the experiment created in step 1.
+   - Pass the experiment name/id the user gave; with no argument the script fetches the most recently created experiment whose name starts with `evals-` (even if its runs failed or are missing) — which is the experiment created in step 1.
    - Add `--full` when a verdict hinges on the complete text (an agent output, evaluator explanation, or example field): it prints those fields untruncated instead of the default previews, so a passing or failing judgment can be checked against the exact wording.
    - The output contains the experiment's run counts, the dataset's examples (inputs + expected outputs), the per-run agent output, the per-run evaluator evaluations (with errors and explanations), and a summary of evaluator outcomes across all runs, flagging evaluators that failed on every run (those record no result at all).
    - Save the fetch output to a log file as well, e.g. `... | tee .debug/evals/phoenix/fetch-$(date +%Y%m%d-%H%M%S).log`, so it can be re-analyzed without re-fetching. (Fetching is cheap and read-only.)
@@ -54,5 +55,5 @@ Suggest the targeted mode when the context makes it obviously useful: if the use
 - Do not modify any datasets or dataset examples on the Phoenix server — no adding, editing, or deleting examples through the API or directly. Changes to the dataset files in this repo are the only allowed form of a dataset fix.
 - Do not access the Phoenix database (Postgres) directly; the Phoenix client / REST API is the only allowed access path.
 - If the user did not provide an experiment name and does not object to running a fresh evaluation, just run one — do not ask.
-- Evaluation runs are expensive. Never re-run one just to re-read its output: the eval command's output and the fetch script's output are saved under `.debug/evals/phoenix/` (gitignored); consult the saved logs. If an experiment's output was lost, fetch the experiment again (the fetch script is cheap and read-only) — re-running the evaluation is the last resort.
+- Evaluation runs are expensive. Never re-run one just to re-read its output: the eval command's output and the fetch script's output are saved under `.debug/evals/phoenix/` (gitignored); consult the saved logs. But saved logs are a cache for re-reading output, not a registry of experiments: they only cover runs made through this workflow, and the user may have run evaluations since (with different configs). Never identify "the latest experiment" from saved log timestamps — resolve the experiment from the server first (the fetch script's no-argument default does this). If an experiment's output was lost, fetch the experiment again (the fetch script is cheap and read-only) — re-running the evaluation is the last resort.
 - The script is read-only; it never mutates Phoenix state.

@@ -11,10 +11,11 @@ Inspect an MLflow evaluation run and find issues with the **evaluation dataset**
 
 1. Determine which run to inspect:
    - **User provided a run id or name** → inspect that run.
+   - **User asked for the latest run and does not want a fresh one** → resolve it from the server, never from saved logs: the fetch script with no argument fetches the most recent `evals-` run. Saved logs under `.debug/` only cover runs made through this workflow; the user or another session may have run evaluations since the last saved log, possibly with a different configuration. If the resolved run is FAILED, its failure is itself a finding — analyze it; do not silently fall back to an older finished run.
    - **Otherwise, run a fresh evaluation first**:
      - Make sure the docker compose stack is up: `./stack.sh ps`; if not, `./stack.sh up -d`.
      - Confirm the evaluation dataset has been bootstrapped (fresh stacks run the bootstrap automatically; re-run with `./stack.sh bootstrap` if a dataset is missing).
-     - Run the evaluation from the repo root: `uv run evals --platform mlflow`. Honor flags the user gave, e.g. `--evals-config-name`, `--agent-config-name`, `--record-filter`, `--scorer-filter`; otherwise use the defaults. This blocks until the run finishes; the run is named `evals-<timestamp>` and lives in the experiment named by the evaluation config (`config/evaluations/mlflow/<name>.yaml`).
+     - Run the evaluation from the repo root: `uv run evals --platform mlflow`. Honor flags the user gave, e.g. `--evals-config-name`, `--agent-config-name`, `--record-filter`, `--scorer-filter`; otherwise use the defaults. This blocks until the run finishes; the run is named `evals-<timestamp>-<run_id>` and lives in the experiment named by the evaluation config (`config/evaluations/mlflow/<name>.yaml`).
      - Always save the evaluation's output to a log file, so you can go back to it without re-running: `mkdir -p .debug/evals/mlflow && uv run evals --platform mlflow 2>&1 | tee .debug/evals/mlflow/eval-$(date +%Y%m%d-%H%M%S).log`. Evaluation runs are expensive (agent runs plus judge calls).
      - Note the run id and run name the evaluation prints, so the run can be fetched later by id instead of relying on "most recent".
 2. Fetch the run data (from the repo root):
@@ -23,7 +24,7 @@ Inspect an MLflow evaluation run and find issues with the **evaluation dataset**
    uv run python .agents/skills/debug-mlflow-evals/scripts/fetch_evals_run.py [run_id_or_name]
    ```
 
-   - Pass the run id/name the user gave; with no argument the script fetches the most recent finished run whose name starts with `evals-` — which is the run created in step 1.
+   - Pass the run id/name the user gave; with no argument the script fetches the most recent run whose name starts with `evals-` (skipping one still RUNNING; a FAILED run is included) — which is the run created in step 1.
    - Add `--full` when a verdict hinges on the complete text (a response, rationale, or record field): it prints those fields untruncated instead of the default previews, so a passing or failing judgment can be checked against the exact wording.
    - The output contains the run's metrics, the dataset's records (inputs + expectations), the per-record scorer assessments (with error messages and rationales for failing "no" verdicts), and a summary of scorer outcomes across all records, flagging scorers that failed on every record (those log no metric at all).
    - Save the fetch output to a log file as well, e.g. `... | tee .debug/evals/mlflow/fetch-$(date +%Y%m%d-%H%M%S).log`, so it can be re-analyzed without re-fetching. (Fetching is cheap and read-only.)
@@ -45,7 +46,7 @@ Suggest the targeted mode when the context makes it obviously useful: if the use
 - Dataset records are printed with their `unique_id` tag in brackets (what `--record-filter` matches) and their shape (`conversation` or `single-turn`).
 - A `not_applicable` assessment means the scorer's applicability gate excluded the record (a missing expectation or the wrong record shape). If every assessment of a scorer is `not_applicable`, its scoring path never ran — the selected records don't satisfy its gate; pick records that do, using the dataset section above.
 - An empty verdict (`name: ` with nothing after it, no `ERROR`, no rationale) means the scorer ran but returned no parseable value — typically a judge invocation whose output the judge parser could not turn into a yes/no verdict. Such scorers log no run metric at all, so check the run metrics against the configured scorers and treat the gap as a finding (usually the judge model, not the scorer wiring).
-- The agent's own gateway LLM calls can log as standalone single-span `CHAT_MODEL` traces alongside the run traces; the script folds them into the TRACES header instead of printing them. They are agent-tracing artifacts, not scorer or judge calls.
+- The agent's own gateway LLM calls can log as standalone single-span `CHAT_MODEL` traces alongside the run traces, and its tools (e.g. the web page index) as standalone `EMBEDDING`/`RETRIEVER` traces; the script folds them into the TRACES header instead of printing them. They are agent-tracing artifacts, not scorer or judge calls.
 
 ## Rules
 
@@ -53,5 +54,5 @@ Suggest the targeted mode when the context makes it obviously useful: if the use
 - Do not modify the agent implementation or its config in `src/tech_market_researcher/`, by default or at all, unless the user explicitly asks. If the evidence suggests the issue is actually in the agent implementation, do not fix it — tell the user what you found and where you think the fix belongs.
 - Do not modify any datasets or dataset records on the MLflow server — no upserting, editing, or deleting records through the API or directly. Changes to the dataset files in this repo are the only allowed form of a dataset fix.
 - If the user did not provide a run id and does not object to running a fresh evaluation, just run one — do not ask.
-- Evaluation runs are expensive. Never re-run one just to re-read its output: the eval command's output and the fetch script's output are saved under `.debug/evals/mlflow/` (gitignored); consult the saved logs. If a run's output was lost, fetch the run again (the fetch script is cheap and read-only) — re-running the evaluation is the last resort.
+- Evaluation runs are expensive. Never re-run one just to re-read its output: the eval command's output and the fetch script's output are saved under `.debug/evals/mlflow/` (gitignored); consult the saved logs. But saved logs are a cache for re-reading output, not a registry of runs: they only cover runs made through this workflow, and the user may have run evaluations since (with different configs). Never identify "the latest run" from saved log timestamps — resolve the run from the server first (the fetch script's no-argument default does this). If a run's output was lost, fetch the run again (the fetch script is cheap and read-only) — re-running the evaluation is the last resort.
 - The script is read-only; it never mutates MLflow state.

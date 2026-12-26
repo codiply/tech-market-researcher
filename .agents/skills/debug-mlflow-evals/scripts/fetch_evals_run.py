@@ -9,9 +9,10 @@ Usage:
 ``--full`` prints responses, rationales and record fields in full instead of
 truncated, for verdicts that hinge on the complete text.
 
-With no argument, the most recent finished run whose name starts with the
-evaluation run prefix (``evals-``) is fetched. The argument may be a full run ID
-or a run name (exact match, then prefix match).
+With no argument, the most recent run (finished or failed) whose name starts
+with the evaluation run prefix (``evals-``) is fetched; a run still in progress
+(RUNNING) is skipped. The argument may be a full run ID or a run name (exact
+match, then prefix match).
 """
 
 import argparse
@@ -55,7 +56,11 @@ def all_runs(client: mlflow.MlflowClient):
 
 
 def find_run(client: mlflow.MlflowClient, arg: str | None):
-    """Resolve the argument (run ID or run name) to a run; default to the most recent finished evals run."""
+    """Resolve the argument (run ID or run name) to a run; default to the most recent evals run.
+
+    The default includes failed runs — a crashed latest run is still the latest run, and its
+    failure is part of the diagnosis — but skips runs still in progress, whose data is partial.
+    """
     if arg and len(arg) == 32 and all(c in "0123456789abcdef" for c in arg):
         return client.get_run(arg)
     runs = list(all_runs(client))
@@ -70,10 +75,10 @@ def find_run(client: mlflow.MlflowClient, arg: str | None):
     candidates = [
         r
         for r in runs
-        if r.data.tags.get("mlflow.runName", "").startswith(RUN_NAME_PREFIX) and r.info.status == "FINISHED"
+        if r.data.tags.get("mlflow.runName", "").startswith(RUN_NAME_PREFIX) and r.info.status != "RUNNING"
     ]
     if not candidates:
-        sys.exit(f"No finished run with name prefix '{RUN_NAME_PREFIX}' found.")
+        sys.exit(f"No run with name prefix '{RUN_NAME_PREFIX}' found.")
     return max(candidates, key=lambda r: r.info.start_time or 0)
 
 
@@ -119,23 +124,30 @@ def print_dataset_records(client: mlflow.MlflowClient, experiment_id: str) -> No
             print(f"            expectations={clip(json.dumps(record.expectations, default=str), 300)}")
 
 
+_INFRA_SPAN_TYPES = {"EMBEDDING", "RETRIEVER"}
+
+
 def is_standalone_llm_trace(trace) -> bool:
-    """True when the trace is a bare LLM call rather than an agent-run trace.
+    """True when the trace is a bare LLM call or agent-internal infrastructure call, not an agent-run trace.
 
     The agent's own gateway LLM calls log as standalone traces alongside the evaluation
     run's trace: a single CHAT_MODEL span, no assessments, and a bare ``eval-…`` session.
-    Run traces are created inside the harness's ``evals:``-prefixed session scope, so a
-    trace whose session carries that prefix (or has no session) is never classified as
-    standalone.
+    The agent's tools (e.g. the web page index) can likewise log bare EMBEDDING/RETRIEVER
+    spans as their own traces. Run traces are created inside the harness's ``evals:``-
+    prefixed session scope, so a trace whose session carries that prefix (or has no session)
+    is never classified as standalone, except for those infrastructure-only traces, which
+    carry no CHAT_MODEL span a run trace would have.
     """
-    metadata = trace.info.to_dict().get("trace_metadata") or {}
-    session = str(metadata.get("mlflow.trace.session") or "")
-    if not session or session.startswith("evals:"):
-        return False
     if trace.search_assessments():
         return False
     spans = trace.search_spans()
     span_types = {span.attributes.get("mlflow.spanType") for span in spans}
+    if span_types and span_types <= _INFRA_SPAN_TYPES:
+        return True
+    metadata = trace.info.to_dict().get("trace_metadata") or {}
+    session = str(metadata.get("mlflow.trace.session") or "")
+    if not session or session.startswith("evals:"):
+        return False
     return len(spans) <= 1 and span_types <= {"CHAT_MODEL"}
 
 
@@ -202,7 +214,7 @@ def _parse_args() -> argparse.Namespace:
         nargs="?",
         help=(
             "full run ID or run name (exact match, then prefix match); defaults to the most "
-            "recent finished run whose name starts with 'evals-'"
+            "recent (finished or failed) run whose name starts with 'evals-'"
         ),
     )
     parser.add_argument(
@@ -232,14 +244,18 @@ def main() -> None:
 
     print_dataset_records(mlflow_client, experiment_id)
 
+    # Filter traces server-side by run: the experiment accumulates traces from every
+    # run, and fetching them all (full spans included) can exhaust memory.
     traces = [
-        t for t in mlflow_client.search_traces(locations=[experiment_id], max_results=500) if run_id_of(t) == run_id
+        t
+        for t in mlflow_client.search_traces(locations=[experiment_id], max_results=500, run_id=run_id)
+        if run_id_of(t) == run_id
     ]
     run_traces = [trace for trace in traces if not is_standalone_llm_trace(trace)]
     standalone = len(traces) - len(run_traces)
     header = f"\nTRACES ({len(run_traces)} record runs"
     if standalone:
-        header += f"; {standalone} standalone agent LLM call(s) omitted"
+        header += f"; {standalone} standalone agent LLM/infrastructure call(s) omitted"
     header += ")"
     print(header)
     summary: dict[str, dict[str, int]] = {}

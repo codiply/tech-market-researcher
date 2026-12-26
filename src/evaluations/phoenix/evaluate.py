@@ -12,9 +12,11 @@ from phoenix.client.resources.datasets import Dataset
 from phoenix.client.resources.experiments.types import RanExperiment
 from pydantic import Field
 
-from evaluations.common.constants import EVALS_RUN_NAME_PREFIX
+from evaluations.common.constants import EVALS_RUN_NAME_PREFIX, EVALS_USER_ID
 from evaluations.common.conversation import is_goal_record, run_conversation
+from evaluations.common.eval_user import build_eval_user_id
 from evaluations.common.filtering import format_record_list, matches_any_pattern
+from evaluations.common.replay import replay_previous_conversations
 from evaluations.phoenix.configuration import PhoenixEvaluationConfig
 from evaluations.phoenix.evaluators.applicability import ApplicabilityFunction
 from evaluations.phoenix.evaluators.builders import EvaluatorType, build_evaluators_list
@@ -41,9 +43,12 @@ async def _predict_fn_for(agent: TechMarketResearcherAgent, example_input: Mappi
     return await run_conversation(agent, example_input)
 
 
-def _run_name() -> str:
-    """Build the experiment name for an evaluation, e.g. evals-20261108-103015."""
-    return f"{EVALS_RUN_NAME_PREFIX}{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')}"
+def _run_name(run_id: str) -> str:
+    """Build the experiment name for an evaluation, e.g. evals-20261108-103015-a1b2c3d4.
+
+    The run id keeps concurrent runs' names distinct even when they start in the same second.
+    """
+    return f"{EVALS_RUN_NAME_PREFIX}{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')}-{run_id}"
 
 
 def _filter_dataset_examples(dataset: Dataset, patterns: Sequence[str]) -> Dataset:
@@ -108,6 +113,7 @@ class PhoenixEvaluateParams(BasePydanticModel):
     config_mutations_hooks: list[Callable[[ApplicationConfig], None]]
     record_filters: list[str] = Field(default_factory=list)
     evaluator_filters: list[str] = Field(default_factory=list)
+    run_id: str
 
 
 def _log_missing_evaluations(
@@ -235,19 +241,38 @@ def phoenix_evaluate(params: PhoenixEvaluateParams) -> None:
             input: Mapping[str, Any],
             metadata: Mapping[str, Any] | None = None,
         ) -> dict[str, Any]:
-            """Run the example: its scripted turns, or a simulated conversation for goal-based ones."""
-            if is_goal_record(input):
+            """Run the example: its scripted turns, or a simulated conversation for goal-based ones.
+
+            The example's eval user id is derived from its unique id and the run id, so the
+            record runs as its own user and its memory cannot leak from another record or run. A
+            record's previous conversations are replayed for that user before the evaluated one.
+            """
+            unique_id = str((metadata or {}).get("unique_id") or "")
+            # Fall back to the default evals user when the example carries no unique id (the
+            # metadata is always set at bootstrap, so this is only a safety net), mirroring the
+            # MLflow harness.
+            eval_user_id = build_eval_user_id(unique_id, params.run_id) if unique_id else EVALS_USER_ID
+            # Inject the eval user id into the example's context so build_runtime_context picks it
+            # up; a record that sets its own user_id keeps its value (the record context wins).
+            example_input = dict(input)
+            context = dict(example_input.get("context") or {})
+            context.setdefault("user_id", eval_user_id)
+            example_input["context"] = context
+            previous_conversations = (metadata or {}).get("previous_conversations") or []
+            if previous_conversations:
+                await replay_previous_conversations(agent, previous_conversations, eval_user_id)
+            if is_goal_record(example_input):
                 # Reached only for goal examples, which require a simulator (validated above).
                 assert simulator is not None
                 result = await simulate_conversation(
                     agent,
-                    input,
+                    example_input,
                     resolve_max_turns(metadata, simulator.max_turns),
                     simulator.user_model_name,
                     config.harness.llm_timeout_seconds,
                 )
             else:
-                result = await _predict_fn_for(agent, input)
+                result = await _predict_fn_for(agent, example_input)
             # The tool evaluators judge the agent's calls against the tools it had; the agent
             # exposes them as a rendered description, identical for every example.
             result["available_tools"] = agent.available_tools or ""
@@ -258,7 +283,7 @@ def phoenix_evaluate(params: PhoenixEvaluateParams) -> None:
                 dataset=dataset,
                 task=task,
                 evaluators=evaluators,
-                experiment_name=_run_name(),
+                experiment_name=_run_name(params.run_id),
                 **extra,
             )
         _log_missing_evaluations(ran_experiment, dataset.examples, applicability)

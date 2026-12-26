@@ -10,6 +10,7 @@ from typing import Any
 from pydantic import Field, model_validator
 
 from tech_market_researcher.core.common import BasePydanticModel
+from tech_market_researcher.core.constants import ROLE_KEY, USER_ROLE
 
 
 class MessageInput(BasePydanticModel):
@@ -48,6 +49,24 @@ class ExpectedToolCall(BasePydanticModel):
     arguments: dict[str, object] | None = None
 
 
+class PreviousConversation(BasePydanticModel):
+    """A conversation replayed for the record's user before the evaluated conversation.
+
+    A fixture (pre-test setup), not something the simulated user sees: only user-role
+    messages are carried, so the agent's own past replies — and what it learned from them
+    into memory — are produced by the agent during replay, not scripted.
+    """
+
+    messages: list[dict[str, str]]
+
+    @model_validator(mode="after")
+    def _validate_user_roles_only(self) -> "PreviousConversation":
+        for message in self.messages:
+            if message.get(ROLE_KEY) != USER_ROLE:
+                raise ValueError("previous_conversations messages must be user-role only.")
+        return self
+
+
 class DatasetRecord(BasePydanticModel):
     """One record in a dataset YAML file."""
 
@@ -64,6 +83,9 @@ class DatasetRecord(BasePydanticModel):
     # simulator stops early when the goal is achieved, so the cap is a budget
     # guard, not a target.
     max_turns: int | None = Field(default=None, gt=0)
+    # Conversations replayed for the record's user before the evaluated conversation, so the
+    # agent has real past threads (and memory) to recall. A fixture, not a simulated turn.
+    previous_conversations: list[PreviousConversation] = []
 
     @model_validator(mode="after")
     def _validate_max_turns(self) -> "DatasetRecord":

@@ -21,6 +21,8 @@ from tech_market_researcher.core.constants import (
     AGENT_DEFAULT_LOG_ROTATION_MAX_SIZE_MB,
     AGENT_DEFAULT_LOG_ROTATION_WHEN,
     AGENT_DEFAULT_LOGS_DIR,
+    AGENT_MEMORY_POLICY_DIR,
+    AGENT_MEMORY_ROOT_DIR,
     AGENT_SUBAGENT_MAX_TOOLS,
     ARCHIVE_RENDERED_CONFIGS_ENV_VAR,
     BASE_DEBUG_DIR_PATH,
@@ -32,6 +34,7 @@ from tech_market_researcher.core.constants import (
     DEFAULT_CONFIG_NAME,
     MODEL_PROVIDER_KIND_BEDROCK_AWS_CREDENTIALS,
     MODEL_PROVIDER_KIND_OPENAI_COMPATIBLE,
+    POSTGRES_SCHEMA_NAME_PATTERN,
 )
 from tech_market_researcher.core.environment import env_flag_is_true, get_required_environment_variable
 from tech_market_researcher.core.errors import ConfigurationError
@@ -251,6 +254,70 @@ class CheckpointerConfig(BasePydanticModel):
         if self.backend is CheckpointerBackend.POSTGRES and self.postgres is None:
             raise ConfigurationError("the postgres section is required when the backend is postgres.")
         return self
+
+
+class MemoryStoreConfig(BasePydanticModel):
+    """Semantic memory via deepagents' MemoryMiddleware + StoreBackend on the agent's Postgres.
+
+    The store reuses the postgres checkpointer's connection settings but keeps its own schema, so
+    memory rows never mix with checkpoint rows.
+    """
+
+    enabled: bool = False
+    # Schema that holds the store tables; must be a plain SQL identifier.
+    schema_name: str = "memory"
+    # Whether the agent's learned-heuristics memory is scoped per user instead of shared
+    # deployment-wide. Off in production (one shared AGENTS.md of heuristics); on during evals,
+    # so each eval user gets its own isolated agent memory instead of one shared document.
+    user_scoped_agent_memory: bool = False
+
+    @model_validator(mode="after")
+    def _check_schema_name(self) -> "MemoryStoreConfig":
+        if not POSTGRES_SCHEMA_NAME_PATTERN.fullmatch(self.schema_name):
+            msg = (
+                f"memory store schema_name must match {POSTGRES_SCHEMA_NAME_PATTERN.pattern}, "
+                f"got '{self.schema_name}'."
+            )
+            raise ConfigurationError(msg)
+        return self
+
+
+class MemoryFilesConfig(BasePydanticModel):
+    """Filesystem-backed memory files: per-user memory files plus an org-level read-only policy.
+
+    Per-user files (interests, portfolio context, preferences) live under `root_dir` and are routed
+    through the composite backend, so the agent can read and update them with the file tools. The
+    org-level policy under `policy_dir` is mounted read-only: writes are denied by a filesystem
+    permission.
+    """
+
+    enabled: bool = False
+    # On-disk root for the per-user memory files (the agent's own storage area).
+    root_dir: Path = AGENT_MEMORY_ROOT_DIR
+    # Directory holding the org-level read-only policy memory (a repo asset).
+    policy_dir: Path = AGENT_MEMORY_POLICY_DIR
+
+
+class MemoryEpisodicRecallConfig(ToolCapabilityConfig):
+    """Episodic recall: a `search_past_conversations` tool over the checkpointer's thread store.
+
+    Lets the agent recall what was discussed in earlier sessions with the same user. Requires the
+    postgres checkpointer so the threads actually persist across sessions.
+    """
+
+    # Maximum number of the user's most recent threads kept for ranking for relevance.
+    max_threads_scanned: int = Field(default=50, ge=1)
+    # Maximum number of threads returned to the agent.
+    max_results: int = Field(default=5, ge=1)
+
+
+class MemoryConfig(BasePydanticModel):
+    """Persistent memory settings. Each sub-feature is independently switchable; omit a section (or
+    set enabled: false) to disable it."""
+
+    store: MemoryStoreConfig = Field(default_factory=MemoryStoreConfig)
+    files: MemoryFilesConfig = Field(default_factory=MemoryFilesConfig)
+    episodic_recall: MemoryEpisodicRecallConfig = Field(default_factory=MemoryEpisodicRecallConfig)
 
 
 class SkillBundleConfig(BasePydanticModel):
@@ -514,6 +581,7 @@ class SupervisorConfig(BasePydanticModel):
     checkpointer: CheckpointerConfig = Field(default_factory=CheckpointerConfig)
     backend: AgentBackendConfig = Field(default_factory=AgentBackendConfig)
     code_interpreter: CodeInterpreterConfig = Field(default_factory=CodeInterpreterConfig)
+    memory: MemoryConfig = Field(default_factory=MemoryConfig)
     rubric: RubricConfig = Field(default_factory=RubricConfig)
     skill_bundles: list[SkillBundleConfig] = Field(default_factory=list)
     subagents: list[SubagentConfig] = Field(default_factory=list)
@@ -541,6 +609,28 @@ class SupervisorConfig(BasePydanticModel):
             and self.backend.kind is not AgentBackendKind.SANDBOX
         ):
             msg = "code interpreter backend access requires the sandbox agent backend"
+            raise ConfigurationError(msg)
+        return self
+
+    @model_validator(mode="after")
+    def _check_memory_postgres_requirements(self) -> "SupervisorConfig":
+        # The memory store and episodic recall read and write the agent's Postgres (the store
+        # reuses the checkpointer's connection), so they need the postgres checkpointer. Fail
+        # loudly at startup rather than at first memory use.
+        enabled_features = [
+            feature_name
+            for feature_name, enabled in (
+                ("memory.store", self.memory.store.enabled),
+                ("memory.episodic_recall", self.memory.episodic_recall.enabled),
+            )
+            if enabled
+        ]
+        if enabled_features and self.checkpointer.backend is not CheckpointerBackend.POSTGRES:
+            features = ", ".join(enabled_features)
+            msg = (
+                f"{features} require the postgres checkpointer, which they reuse for their "
+                "connection; set supervisor.checkpointer.backend to postgres."
+            )
             raise ConfigurationError(msg)
         return self
 
