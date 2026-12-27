@@ -37,6 +37,11 @@ AGENT_DEFAULT_LOG_ROTATION_MAX_SIZE_MB = 10.0
 AGENT_LOG_FILE_NAME = "agent.log"
 # Maximum size of a single file the agent can read, in megabytes.
 AGENT_BACKEND_MAX_FILE_SIZE_MB = 10
+# Hardening for the Kubernetes exec path: exec calls are serialized (the library's exec
+# websocket monkey-patches the shared API client) and transient transport failures are
+# retried before the error reaches the agent.
+K8S_EXEC_MAX_ATTEMPTS = 3
+K8S_EXEC_RETRY_BACKOFF_SECONDS = 0.5
 # Maximum number of tools a single subagent may be configured with. deepagents itself imposes no
 # cap (it only advises keeping subagent tool sets minimal), so this is our own convention: subagents
 # are meant to be focused workers, and a subagent that needs many tools is probably doing the

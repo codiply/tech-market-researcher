@@ -1,17 +1,23 @@
 """Helpers for the agent's deep agents backend."""
 
+import asyncio
 import base64
 import importlib.metadata
 import logging
 import shlex
+import threading
+import time
 import uuid
 from collections.abc import Sequence
 from datetime import datetime, timedelta, timezone
 
 from deepagents.backends import BackendProtocol, CompositeBackend, FilesystemBackend
-from deepagents.backends.protocol import ExecuteResponse, FileUploadResponse
+from deepagents.backends.protocol import ExecuteResponse, FileDownloadResponse, FileUploadResponse
+from kubernetes.client.exceptions import ApiException
 from langchain_kubernetes import KubernetesProvider, KubernetesProviderConfig, KubernetesSandbox
+from langchain_kubernetes.backends.protocol import KubernetesBackendProtocol
 from langchain_kubernetes.backends.raw import RawK8sBackend
+from websocket import WebSocketException
 
 from tech_market_researcher.core.common import AsyncReleasableResource
 from tech_market_researcher.core.configuration import (
@@ -20,7 +26,11 @@ from tech_market_researcher.core.configuration import (
     FilesystemBackendConfig,
     SandboxBackendConfig,
 )
-from tech_market_researcher.core.constants import AGENT_BACKEND_MAX_FILE_SIZE_MB
+from tech_market_researcher.core.constants import (
+    AGENT_BACKEND_MAX_FILE_SIZE_MB,
+    K8S_EXEC_MAX_ATTEMPTS,
+    K8S_EXEC_RETRY_BACKOFF_SECONDS,
+)
 from tech_market_researcher.core.errors import AgentBackendError
 
 logger = logging.getLogger(__name__)
@@ -55,6 +65,12 @@ _K8S_BUGGY_UPLOAD_VERSIONS = {"0.4.0"}
 _UPLOAD_CHUNK_CHARS = 65536
 
 
+def _describe_kubernetes_exception(exc: Exception) -> str:
+    """Format a kubernetes/websocket exception including the fields its repr hides."""
+    details = ", ".join(f"{name}={getattr(exc, name)!r}" for name in ("status", "reason", "body") if hasattr(exc, name))
+    return f"{type(exc).__name__}({details})" if details else f"{type(exc).__name__}: {exc}"
+
+
 class K8sSandbox(KubernetesSandbox):
     """KubernetesSandbox with a working upload path on versions where the native one is broken.
 
@@ -62,11 +78,56 @@ class K8sSandbox(KubernetesSandbox):
     native upload raises (it is disabled on known-buggy versions, see
     _disable_buggy_kubernetes_upload) each file is transferred as base64 via execute: the
     encoded payload is written to a temp file, decoded in place, and the temp file removed.
+
+    Also hardens the exec path against transport cross-wiring: the library's stream() helper
+    monkey-patches the backend's shared API client while an exec websocket is open, so concurrent
+    execs (or an exec interleaved with the REST patch that records last activity) can get routed
+    through the wrong transport. Every call that goes through the exec websocket is therefore
+    serialized, and transient transport failures are retried with backoff; kubernetes exceptions
+    are re-raised as AgentBackendError carrying the status/reason/body their repr hides.
     """
+
+    def __init__(self, *, backend: KubernetesBackendProtocol) -> None:
+        super().__init__(backend=backend)
+        self._exec_lock = threading.Lock()
+
+    def execute(self, command: str, *, timeout: int | None = None) -> ExecuteResponse:
+        with self._exec_lock:
+            return self._execute_with_retry(command, timeout)
+
+    async def aexecute(self, command: str, *, timeout: int | None = None) -> ExecuteResponse:
+        return await asyncio.to_thread(self.execute, command, timeout=timeout)
+
+    def download_files(self, paths: list[str]) -> list[FileDownloadResponse]:
+        with self._exec_lock:
+            return super().download_files(paths)
+
+    def _execute_with_retry(self, command: str, timeout: int | None) -> ExecuteResponse:
+        """Run the backend's execute, retrying transport failures; each attempt re-establishes
+        the exec websocket."""
+        attempt = 0
+        while True:
+            attempt += 1
+            try:
+                return self._backend.execute(command, timeout=timeout)
+            except (ApiException, WebSocketException) as exc:
+                if attempt >= K8S_EXEC_MAX_ATTEMPTS:
+                    msg = (
+                        f"kubernetes exec failed after {attempt} attempt(s): " f"{_describe_kubernetes_exception(exc)}"
+                    )
+                    raise AgentBackendError(msg) from exc
+                logger.warning(
+                    "Kubernetes exec transport failure (attempt %d/%d), retrying: %s",
+                    attempt,
+                    K8S_EXEC_MAX_ATTEMPTS,
+                    _describe_kubernetes_exception(exc),
+                )
+                time.sleep(K8S_EXEC_RETRY_BACKOFF_SECONDS)
 
     def upload_files(self, files: list[tuple[str, bytes]]) -> list[FileUploadResponse]:
         try:
-            return self._backend.upload_files(files)
+            with self._exec_lock:
+                return self._backend.upload_files(files)
         except Exception:  # pylint: disable=broad-exception-caught
             logger.warning("Kubernetes upload unavailable; transferring files as base64 over execute")
             return [self._upload_file_via_execute(path, content) for path, content in files]
