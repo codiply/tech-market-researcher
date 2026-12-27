@@ -5,7 +5,6 @@ import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any, cast
 
-import mlflow
 from chromadb.api.models.AsyncCollection import AsyncCollection
 from chromadb.types import Where
 from langchain.tools import ToolRuntime
@@ -354,7 +353,6 @@ async def build_index_tools(
         tool_name_prefix += "_"
     get_conversation_collection = await _build_collection_resolver(chroma_client, params)
     token_encoder = get_token_encoder() if params.chunk_size_tokens is not None else None
-    query_span_name = f"{tool_name_prefix}{INDEXING_TOOL_NAME_QUERY_SUFFIX}"
 
     async def upsert_index(
         collection: AsyncCollection, document: str, document_id: str | None = None, **metadata_fields: str
@@ -428,19 +426,8 @@ async def build_index_tools(
             effective_max_results,
             sorted(where.keys()) if where else None,
         )
-        with mlflow.start_span(name=query_span_name, span_type="RETRIEVER") as span:
-            span.set_inputs({"query": query, "max_results": effective_max_results, "where": where or None})
-            result = await chroma_query(collection, query, n_results=effective_max_results, where=where)
-            items = [item for item in result.items[0] if item.document is not None]
-            span.set_outputs(
-                [
-                    {
-                        "content": item.document,
-                        "metadata": {**(item.metadata or {}), "distance": item.distance},
-                    }
-                    for item in items
-                ]
-            )
+        result = await chroma_query(collection, query, n_results=effective_max_results, where=where)
+        items = [item for item in result.items[0] if item.document is not None]
         result_texts = [
             f"{index}. **{item.id}** (distance: {item.distance:.4f})\n   {item.document}".rstrip()
             for index, item in enumerate(items, start=1)

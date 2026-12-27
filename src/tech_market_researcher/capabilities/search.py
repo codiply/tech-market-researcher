@@ -1,9 +1,9 @@
 """Web search tool backed by Tavily, a local SearXNG instance, or AWS Bedrock AgentCore, depending on the config.
 
-The tool and its RETRIEVER span are always named ``web_search`` regardless of the
-configured provider (recorded as a span attribute). These tools only return search
-results (title, URL, snippet). Fetching full page content is a separate capability
-(see capabilities/webpage.py)."""
+The tool is always named ``web_search`` regardless of the configured provider. These tools only
+return search results (title, URL, snippet); retrieval_trace.py aggregates the searches (and the
+other retrieval tools) into a single RETRIEVER span. Fetching full page content is a separate
+capability (see capabilities/webpage.py)."""
 
 import logging
 import threading
@@ -14,11 +14,11 @@ from typing import TYPE_CHECKING, Annotated, Literal
 
 import boto3
 import httpx
-import mlflow
-from langchain.tools import InjectedToolArg
+from langchain.tools import InjectedToolArg, ToolRuntime
 from langchain_core.tools import BaseTool, StructuredTool
 from tavily import TavilyClient
 
+from tech_market_researcher.core.common import AgentRuntimeContext
 from tech_market_researcher.core.configuration import SearchProvider, SearchToolConfig
 from tech_market_researcher.core.environment import SEARXNG_URL, get_required_environment_variable
 from tech_market_researcher.core.errors import ConfigurationError
@@ -122,17 +122,6 @@ def _fetch_agentcore(query: str, max_results: int, _topic: str, region_name: str
     ]
 
 
-def _to_retriever_chunks(results: list[dict]) -> list[dict]:
-    """Shape raw search results into the document chunks a RETRIEVER span reports."""
-    return [
-        {
-            "content": f"{result['title']}\n{result.get('content') or ''}".strip(),
-            "metadata": {"doc_uri": result["url"], "title": result["title"]},
-        }
-        for result in results
-    ]
-
-
 def _format_results(query: str, results: list[dict]) -> str:
     """Format search results (title, URL, snippet) for the model."""
     result_texts = [
@@ -160,6 +149,7 @@ def get_search_tool(search: SearchToolConfig) -> BaseTool:
 
     def web_search(
         query: str,
+        runtime: ToolRuntime[AgentRuntimeContext],  # pylint: disable=unused-argument
         max_results: int = SEARCH_MAX_RESULT_COUNT_DEFAULT,
         topic: Annotated[Literal["general", "news", "finance"], InjectedToolArg] = "general",
     ) -> str:
@@ -176,11 +166,7 @@ def get_search_tool(search: SearchToolConfig) -> BaseTool:
         """
         effective_max_results = min(max_results, SEARCH_MAX_RESULT_COUNT_MAX)
         logger.info("Searching the web (provider=%s, max_results=%d)", search.provider.value, effective_max_results)
-        with mlflow.start_span(name=SEARCH_TOOL_NAME, span_type="RETRIEVER") as span:
-            span.set_inputs({"query": query, "max_results": effective_max_results, "topic": topic})
-            span.set_attributes({"provider": search.provider.value})
-            results = fetch(query, effective_max_results, topic)
-            span.set_outputs(_to_retriever_chunks(results))
+        results = fetch(query, effective_max_results, topic)
         return _format_results(query, results)
 
     return StructuredTool.from_function(

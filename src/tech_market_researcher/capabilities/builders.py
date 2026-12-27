@@ -29,9 +29,14 @@ from tech_market_researcher.capabilities.indexing import (
 )
 from tech_market_researcher.capabilities.memory import build_search_past_conversations_tool
 from tech_market_researcher.capabilities.research_budget import ResearchBudgetMiddleware
+from tech_market_researcher.capabilities.retrieval_trace import (
+    RetrievalAccumulator,
+    RetrievalTraceMiddleware,
+    wrap_retrieval_tools,
+)
 from tech_market_researcher.capabilities.runtime_context import runtime_context_debugger
 from tech_market_researcher.capabilities.search import get_search_tool
-from tech_market_researcher.capabilities.webpage import fetch_page
+from tech_market_researcher.capabilities.webpage import get_fetch_page_tool
 from tech_market_researcher.core.collection_utils import find_duplicates
 from tech_market_researcher.core.common import BasePydanticModel
 from tech_market_researcher.core.configuration import (
@@ -186,6 +191,7 @@ class MiddlewareContainer(BasePydanticModel):
 
     middleware_list: list[AgentMiddleware[Any, Any, Any]]
     research_budget: ResearchBudgetMiddleware | None = None
+    retrieval_trace: RetrievalTraceMiddleware | None = None
     rubric: str | None = None
 
     def subagent_middleware_factory(self) -> SubagentMiddlewareFactory:
@@ -195,18 +201,30 @@ class MiddlewareContainer(BasePydanticModel):
         middleware. The factory is called once per subagent: a middleware carrying per-graph
         state must return a fresh instance on each call, while a stateless one may return a
         single shared instance (like the research budget variant, which only holds the
-        supervisor's shared counters).
+        supervisor's shared counters, and the retrieval-trace variant, which only holds the
+        shared accumulator).
         """
-        if self.research_budget is None:
+        variants: list[AgentMiddleware[Any, Any, Any]] = []
+        if self.research_budget is not None:
+            variants.append(self.research_budget.as_subagent_middleware())
+        if self.retrieval_trace is not None:
+            variants.append(self.retrieval_trace.as_subagent_middleware())
+        if not variants:
             return lambda: []
-        variant = self.research_budget.as_subagent_middleware()
-        return lambda: [variant]
+        return lambda: list(variants)
 
 
 def build_middleware_list(config: ApplicationConfig, capability_toolset: CapabilityToolset) -> MiddlewareContainer:
     """Build the middleware stack: the capabilities enabled in the config, the code interpreter
-    (which gets programmatic access to the tools of the capabilities exposed to it), the research
-    budget and the rubric gate when it is enabled."""
+    (which gets programmatic access to the tools of the capabilities exposed to it), the
+    retrieval-trace middleware, and the research budget and the rubric gate when it is
+    enabled.
+
+    The retrieval-trace middleware aggregates the retrieval tools' output into one RETRIEVER span.
+    Because the code interpreter calls tools outside the middleware's tool hooks, the capture lives
+    in the tools themselves: this wires each retrieval tool to a fresh accumulator the middleware
+    then reads, so both call paths are recorded.
+    """
     supervisor = config.supervisor
     middleware_list: list[AgentMiddleware[Any, Any, Any]] = []
     if supervisor.capabilities.todo_list.enabled:
@@ -216,6 +234,10 @@ def build_middleware_list(config: ApplicationConfig, capability_toolset: Capabil
         capability_toolset.interpreter_tool_names(supervisor.capabilities.todo_list),
     ):
         middleware_list.append(middleware)
+    retrieval_accumulator = RetrievalAccumulator()
+    wrap_retrieval_tools(capability_toolset.flattened_tools(), retrieval_accumulator)
+    retrieval_trace = RetrievalTraceMiddleware(accumulator=retrieval_accumulator)
+    middleware_list.append(retrieval_trace)
     rubric: str | None = None
     research_budget: ResearchBudgetMiddleware | None = None
     if supervisor.rubric.enabled:
@@ -224,7 +246,12 @@ def build_middleware_list(config: ApplicationConfig, capability_toolset: Capabil
             research_budget = middleware
         middleware_list.append(_build_rubric_middleware(supervisor.rubric, config))
         rubric = _build_rubric_text(supervisor.rubric)
-    return MiddlewareContainer(middleware_list=middleware_list, research_budget=research_budget, rubric=rubric)
+    return MiddlewareContainer(
+        middleware_list=middleware_list,
+        research_budget=research_budget,
+        retrieval_trace=retrieval_trace,
+        rubric=rubric,
+    )
 
 
 def build_agent_middlewares(
@@ -470,7 +497,7 @@ async def build_tool_list(config: ApplicationConfig) -> CapabilityToolset:
     capabilities = config.supervisor.capabilities
     capability_tools = [
         CapabilityTools(config=capabilities.search, tools=[get_search_tool(capabilities.search)]),
-        CapabilityTools(config=capabilities.fetch_page, tools=[fetch_page]),
+        CapabilityTools(config=capabilities.fetch_page, tools=[get_fetch_page_tool()]),
         CapabilityTools(config=capabilities.runtime_context_debugger, tools=[runtime_context_debugger]),
         CapabilityTools(config=capabilities.current_datetime, tools=[current_datetime]),
     ]
