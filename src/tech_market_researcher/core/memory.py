@@ -43,6 +43,7 @@ from tech_market_researcher.core.constants import (
     AGENT_MEMORY_STORE_AGENT_ROUTE,
     AGENT_MEMORY_STORE_AGENT_SOURCE,
     AGENT_MEMORY_STORE_AGENTS_NAMESPACE,
+    AGENT_MEMORY_STORE_FILE_NAME,
     AGENT_MEMORY_STORE_USER_ROUTE,
     AGENT_MEMORY_STORE_USER_SOURCE,
     AGENT_MEMORY_STORE_USERS_NAMESPACE,
@@ -170,6 +171,21 @@ async def create_memory_store(
     await store.setup()
     logger.info("Memory store ready in schema %s", schema)
     return store, MemoryStoreReleasableResource(pool)
+
+
+async def read_memory_document(store: AsyncPostgresStore, user_id: str) -> str:
+    """The user's semantic memory document content; "" when the store holds none yet.
+
+    This is the same `AGENTS.md` document the agent reads at session start, so callers see exactly
+    what the agent saw (including any background process's updates written before the call).
+    """
+    item = await store.aget(AGENT_MEMORY_STORE_USERS_NAMESPACE + (user_id,), AGENT_MEMORY_STORE_FILE_NAME)
+    if item is None:
+        return ""
+    content = item.value.get("content")
+    if isinstance(content, list):  # Legacy list[str] content, as deepagents' StoreBackend joins it.
+        content = "\n".join(str(line) for line in content)
+    return str(content or "")
 
 
 def _user_store_namespace(runtime: Runtime) -> tuple[str, ...]:

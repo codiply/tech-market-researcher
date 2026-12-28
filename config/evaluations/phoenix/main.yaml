@@ -33,6 +33,8 @@ evaluators:
     enabled: true
   expected_facts:
     enabled: true
+  expected_memory:
+    enabled: true
   exact_match:
     enabled: true
   faithfulness:

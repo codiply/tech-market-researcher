@@ -67,7 +67,7 @@ flowchart LR
   - The backend for the agent's filesystem tools is selected in the agent config:
     - On-disk (default) — a dedicated directory in virtual mode, so the agent's file operations are confined to its own storage area (with a cap on the size of individual files it can read).
     - Sandbox — file operations, and shell commands via the `execute` tool, run inside an ephemeral pod in the minikube cluster, created at agent startup through the active kubeconfig and deleted at shutdown; it requires no cluster-side installation.
-- **Persistent memory** — the agent remembers its users across sessions: store documents on the agent's Postgres (own schema), per-user memory files and a read-only org policy memory on disk, and episodic recall over the user's own conversation threads. Configured under `supervisor.memory`; see Persistent memory for the dimensions, eval isolation, and replayed previous conversations.
+- **Persistent memory** — the agent remembers its users across sessions: store documents on the agent's Postgres (own schema), per-user memory files and a read-only org policy memory on disk, episodic recall over the user's own conversation threads, and background consolidation that merges recent conversations into the user's store document off the hot path. Configured under `supervisor.memory`; see Persistent memory for the dimensions, eval isolation, and replayed previous conversations.
 - **[MLflow](https://mlflow.org) AI Gateway** — proxies OpenAI-compatible requests to either the local [OMLX](https://omlx.ai/) server on the MacBook (default) or [AWS Bedrock](https://aws.amazon.com/bedrock/), and records the agent's traces.
   - It also monitors token usage and cost in real time, and supports budgets that cap spending, so a runaway agent run can't keep consuming tokens and money indefinitely.
 
@@ -258,7 +258,7 @@ Developers iterating on the agent need quick feedback loops, but running the ful
 
 We therefore provision a small sample dataset alongside the full one, built from the same source records. The approach:
 
-- The loader considers a fixed, extensible list of **record shape dimensions** a record can have — currently whether it carries an expected response, expected facts, expected tool calls, a goal, guidelines, source documents, multiple user turns, seeded assistant history, or previous conversations. Each dimension is a named predicate over a record, feeding both the dataset filters and the developer sample.
+- The loader considers a fixed, extensible list of **record shape dimensions** a record can have — currently whether it carries an expected response, expected facts, expected memory, expected tool calls, a goal, guidelines, source documents, multiple user turns, seeded assistant history, previous conversations, or background-process hooks. Each dimension is a named predicate over a record, feeding both the dataset filters and the developer sample.
 - A dimension exists for a record field that the evaluation harness or a scorer consumes, so the sample guarantees every evaluator, scorer, and harness behavior has at least one record to work with. A record field nothing reads (e.g. free-form notes) gets no dimension.
 - For every record shape dimension, it selects a *desired* number of records exercising it, reusing records already selected for another dimension.
 - It keeps the distinct union of all selections, so one record can count toward several dimensions.
@@ -267,6 +267,25 @@ We therefore provision a small sample dataset alongside the full one, built from
 Because one record can exercise several dimensions, some dimensions end up with more records than the desired number in the final sample. That is acceptable: the number is a target per dimension, not a cap, so the sample is guaranteed to cover every dimension while staying small.
 
 Sampled records keep their original ids from the full dataset, so sample runs and full runs can be compared record by record.
+
+### Where the record fields land
+
+The upload code decides where each record field lands on each platform: `to_mlflow_record` builds the MLflow dataset record, `to_phoenix_example` builds the Phoenix example. MLflow tags are `str -> str`, so structured values are carried as serialized JSON.
+
+| Record field | MLflow | Phoenix | Notes |
+| --- | --- | --- | --- |
+| `input` | `inputs` | `input` | What the agent or the simulated user receives. |
+| `guidelines` | `expectations.guidelines` | `metadata.guidelines` | Judged criteria. |
+| `expected_response` | `expectations.expected_response` | `output.expected_response` | Judged criteria. |
+| `expected_facts` | `expectations.expected_facts` | `output.expected_facts` | Judged criteria. |
+| `expected_memory` | `expectations.expected_memory` | `output.expected_memory` | Judged criteria; judged against the user's memory document after the conversation (see *Record fixtures*). |
+| `expected_tool_calls` | `expectations.expected_tool_calls` | `output.expected_tool_calls` | Judged criteria. |
+| `source_documents` | `expectations.source_documents` | `metadata.source_documents` | Grounding documents for the judges. |
+| `tags` | `tags` | `metadata.tags` | Free-form labels. |
+| `unique_id` | `tags.unique_id` | `metadata.unique_id` | The record's stable id, stamped by the loader; the harness derives the eval user id from it. |
+| `max_turns` | `tags.max_turns` | `metadata.max_turns` | A goal-based record's turn cap: a run bound, not judged. |
+| `previous_conversations` | `tags.previous_conversations` (JSON) | `metadata.previous_conversations` | The replay fixture; the harness reads it back before the evaluated conversation. |
+| `background_processes` | `tags.background_processes` (JSON) | `metadata.background_processes` | The record's background-process hooks; the harness reads them back around the evaluated conversation. |
 
 ### Scorer applicability (MLflow)
 
@@ -321,8 +340,8 @@ Applicability criterion per scorer (MLflow built-in names):
 
 Field convention:
 
-- Expectations (`expected_response`, `expected_facts`, `expected_tool_calls`) live in the example's `output` field — the example's reference answer, which Phoenix passes to evaluators as `expected`.
-- Supplementary annotations (`guidelines`, `tags`, `source_documents`, and a goal-based record's `max_turns` turn cap) live in the example's free-form `metadata` field.
+- Expectations (`expected_response`, `expected_facts`, `expected_memory`, `expected_tool_calls`) live in the example's `output` field — the example's reference answer, which Phoenix passes to evaluators as `expected`.
+- Supplementary annotations (`guidelines`, `tags`, `source_documents`, `previous_conversations`, `background_processes`, `unique_id`, and a goal-based record's `max_turns` turn cap) live in the example's free-form `metadata` field. The *Where the record fields land* table carries the full per-platform mapping.
 - The criteria below refer to those fields.
 
 Applicability criterion per record-level evaluator (scripted examples only):
@@ -415,7 +434,7 @@ The second reason is handled by isolating each conversation:
 
 ## Persistent memory
 
-The agent remembers its users across sessions. Memory is keyed entirely by the user id: a per-user store document and per-user memory files under the user's namespace, episodic memory scoped to the user's conversation threads, and an agent-scoped store document of learned heuristics.
+The agent remembers its users across sessions. Memory is keyed entirely by the user id: a per-user store document and per-user memory files under the user's namespace, episodic memory scoped to the user's conversation threads, an agent-scoped store document of learned heuristics, and background consolidation that merges the user's recent conversations into the user's store document.
 
 | Memory dimension | Key / route | Writable in production | Isolation in evals |
 | --- | --- | --- | --- |
@@ -432,7 +451,7 @@ The dimensions above live in these schemas and folders. Under evals, the Postgre
 | Storage | Setting | Holds | Read-only for the agent? | Updated during a conversation? |
 | --- | --- | --- | --- | --- |
 | Postgres schema `checkpoints` (evals: `evals_mlflow_checkpoints` / `evals_phoenix_checkpoints`) | `checkpointer.postgres.schema_name` | conversation threads (checkpoints) | yes — never mounted as files; the agent reads past threads only through the `search_past_conversations` tool | yes — the checkpointer stores a checkpoint on every turn; the agent never writes threads directly |
-| Postgres schema `memory` (default `memory`; evals: `evals_mlflow_memory` / `evals_phoenix_memory`) | `memory.store.schema_name` | the semantic memory documents: the per-user and agent-scoped `AGENTS.md` | no — mounted at `/memories/store/user/AGENTS.md` and `/memories/store/agent/AGENTS.md` | yes — loaded at session start, updated mid-conversation |
+| Postgres schema `memory` (default `memory`; evals: `evals_mlflow_memory` / `evals_phoenix_memory`) | `memory.store.schema_name` | the semantic memory documents: the per-user and agent-scoped `AGENTS.md` | no — mounted at `/memories/store/user/AGENTS.md` and `/memories/store/agent/AGENTS.md` | yes — loaded at session start, updated mid-conversation; also updated off the hot path by background memory consolidation |
 | `.storage/agent/memory` (evals: per-platform roots) | `memory.files.root_dir` | the per-user memory files: `interests.md`, `portfolio.md`, `preferences.md` | no — mounted at `/memories/users/{user_id}/` | yes — loaded at session start, updated mid-conversation |
 | `assets/memory-policy` | `memory.files.policy_dir` | the org-level policy `AGENTS.md` | yes — mounted at `/memories/policy/`; every write below it is denied | no — read at session start, never written |
 | `.storage/agent/backend` | `supervisor.backend.filesystem.root_dir` (filesystem backend) | the agent's own working files | no — the default backend route | yes — the agent's ordinary scratch space |
@@ -447,15 +466,21 @@ The agent cannot reach this storage directly with its filesystem tools:
 
 ### Eval user isolation
 
-Every evaluation record runs as its own unique user, so records and runs never contaminate each other's memory. The user id is `evals-{unique_id}-{run id}`: the record's unique id (sanitized to the user-id charset) plus a run id generated once per evals process. The id makes every run's users distinct, so previous runs' memory is invisible without any cleanup, and the record id keeps each user identifiable. The harness injects the computed user id into the record's context, where the record identity is available; a record that sets its own `user_id` keeps its value.
+Every evaluation record runs as its own unique user, so records and runs never contaminate each other's memory. The user id is `evals-{unique_id}-{run id}`: the record's unique id (sanitized to the user-id charset) plus a run id generated once per evals process. The id makes every run's users distinct, so previous runs' memory is invisible without any cleanup, and the record id keeps each user identifiable. The harness injects the computed user id into the record's context, where the record identity is available; records cannot set their own `user_id` — the dataset loader rejects one, and the harness overrides a hand-uploaded record's value. A record without a unique id fails the run rather than falling back to a shared user, so no two records ever share a user.
 
 The agent-scoped store memory is the one dimension that is deployment-wide rather than per user, so within a platform it would be a single document shared by every record and run. During evals the `user_scoped_agent_memory` flag scopes it per eval user (`("memories", "agents", user_id)`), keeping the feature functional while isolating it; in production the flag is off and the document stays shared.
 
 When the run finishes (even if it fails), the evals code also deletes that run's eval memory: the eval users' store records, their per-user memory files, and their checkpoint threads. Matching on the run id keeps a concurrent run on the same platform untouched. This only reclaims storage; correctness comes from the run-id-based isolation above, not from cleanup.
 
-### Previous conversations
+### Record fixtures
 
 A record may carry `previous_conversations`: conversations replayed for the record's user before the evaluated conversation. This is a fixture (pre-test setup), not a simulated turn — only user-role messages are carried, so the agent's own past replies, and what it learned from them into memory, are produced by the agent during replay rather than scripted. Replay runs the agent for real over the conversations' user turns, each under its own `replay-...` session (distinct from the evaluated conversation's session), so the replay invocations are tagged apart in the traces while sharing the user's memory. This gives a record genuine past threads for the agent to recall (episodic recall) and real memory written before the evaluated conversation runs.
+
+A record may also declare the agent's background processes to run around its evaluated conversation, in the `background_processes` hooks: `before_conversation` runs after the record's replay (and before the evaluated conversation), `after_conversation` runs after the evaluated conversation. Each trigger names a process; the harness always waits for the process to finish before the next step, so the conversation and the judges see its effects. Records run only the processes they declare — a record without declarations runs none — which keeps the trigger visible in the dataset rather than a run-wide setting. A disallowed list guards the other side: a record may not declare `memory_consolidation_all_users`, the all-users consolidation sweep, because it would act on users beyond the record's eval user — declaring it fails the run. A typical before-hook is `memory_consolidation` after the replay: it merges the replayed conversations into the record's store document, so the evaluated conversation starts with the consolidated memory and the record's assertions can judge what the agent remembered.
+
+The `expected_memory` expectation closes the loop on the after side: natural-language expectations about the user's memory document, judged by the `expected_memory` scorer (MLflow) / evaluator (Phoenix) against the document as it stands after the record's after-conversation processes have run. The harness attaches the user's memory document to the record's result right after the conversation (and its after-hooks), so the judge sees exactly what the agent — and any background process — left in memory. Since the document is only meaningful once the conversation has run, both declarations are scripted-record only: a goal-based record that declares either fails the run fast (MLflow's simulator has no post-conversation point, and the evaluator judges scripted examples only).
+
+The same `run_background_process(process_name, params, wait)` method on the agent wrapper serves the UIs' manual trigger, the evals' per-record hooks, and any future background process, so the mechanism stays generic.
 
 Platform schemas (`evals_mlflow_memory` / `evals_phoenix_memory`) isolate the two platforms and production from each other's memory.
 

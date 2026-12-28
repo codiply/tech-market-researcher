@@ -56,6 +56,7 @@ from evaluations.mlflow.scorers.judge_llm import (
     default_judge_model,
     judge_model,
 )
+from evaluations.mlflow.scorers.memory import build_expected_memory_scorers
 from evaluations.mlflow.scorers.pii import pii_detection
 from tech_market_researcher.core.collection_utils import find_duplicates
 
@@ -89,6 +90,7 @@ class ScorerType(str, Enum):
     CORRECTNESS = "correctness"
     EQUIVALENCE = "equivalence"
     EXPECTATIONS_GUIDELINES = "expectations_guidelines"
+    EXPECTED_MEMORY = "expected_memory"
     FLUENCY = "fluency"
     GUIDELINES = "guidelines"
     PII_DETECTION = "pii_detection"
@@ -542,6 +544,7 @@ _SCORERS_BUILDERS: dict[ScorerType, ScorersBuilder] = {
     ScorerType.CORRECTNESS: _build_correctness_scorers,
     ScorerType.EQUIVALENCE: _build_equivalence_scorers,
     ScorerType.EXPECTATIONS_GUIDELINES: _build_expectations_guidelines_scorers,
+    ScorerType.EXPECTED_MEMORY: build_expected_memory_scorers,
     ScorerType.FLUENCY: _build_fluency_scorers,
     ScorerType.GUIDELINES: _build_guidelines_scorers,
     ScorerType.PII_DETECTION: _build_pii_detection_scorers,

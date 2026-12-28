@@ -18,8 +18,9 @@ from evaluations.common.prompts import bullets
 # The dataset example fields the evaluators and the harness read from, kept in sync with
 # to_phoenix_example in bootstrapping/datasets/phoenix.py (which uploads the full record as the
 # example; fields no evaluator or the harness reads are inert on this platform):
-#   example output:   expected_response, expected_facts, expected_tool_calls
-#   example metadata: guidelines, tags, source_documents, max_turns
+#   example output:   expected_response, expected_facts, expected_memory, expected_tool_calls
+#   example metadata: guidelines, tags, source_documents, max_turns, previous_conversations,
+#                     background_processes, unique_id
 # The benchmark dataset populates all of these; examples without a field simply make the
 # evaluators that need it inapplicable. The max_turns metadata is read by the harness (the
 # conversation simulator, see evaluations/phoenix/simulator.py), not by an evaluator.
@@ -95,6 +96,11 @@ def expected_facts(expected: Mapping[str, Any] | None = None) -> str:
     return bullets(get_field_list(expected, "expected_facts"))
 
 
+def expected_memory(expected: Mapping[str, Any] | None = None) -> str:
+    """Return the example's expected memory as a bullet list."""
+    return bullets(get_field_list(expected, "expected_memory"))
+
+
 def expected_tool_calls(expected: Mapping[str, Any] | None = None) -> list[dict[str, Any]]:
     """Return the example's expected tool calls as ``{name, arguments}`` objects."""
     return [dict(call) for call in get_field_list(expected, "expected_tool_calls")]
@@ -109,6 +115,13 @@ def available_tools(task_output: Any = "") -> str:
     """Return the description of the tools the agent could call, from the task output."""
     if isinstance(task_output, Mapping):
         return str(task_output.get("available_tools") or "")
+    return ""
+
+
+def memory_document(task_output: Any = "") -> str:
+    """Return the user's memory document, from the task output ("" when the store is off)."""
+    if isinstance(task_output, Mapping):
+        return str(task_output.get("memory_document") or "")
     return ""
 
 

@@ -45,6 +45,8 @@ scorers:
       temperature: 0.1
   expectations_guidelines:
     enabled: true
+  expected_memory:
+    enabled: true
   fluency:
     enabled: true
   guidelines:

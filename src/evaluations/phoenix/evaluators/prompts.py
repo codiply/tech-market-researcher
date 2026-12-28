@@ -28,6 +28,30 @@ NOT_COVERED - At least one expected fact is missing from the response or contrad
 Does the response cover every expected fact without contradicting them (covered), or is at
 least one expected fact missing or contradicted (not_covered)?"""
 
+EXPECTED_MEMORY_PROMPT = """You are an expert evaluator checking whether the user's memory document
+satisfies every expected memory.
+
+<rubric>
+SATISFIED - Every expected memory is present in the memory document (rephrasing is fine), and the
+memory document does not contradict any of them.
+
+NOT_SATISFIED - At least one expected memory is missing from the memory document or contradicted
+by it.
+</rubric>
+
+<data>
+<memory_document>
+{{memory}}
+</memory_document>
+
+<expected_memory>
+{{expected_memory}}
+</expected_memory>
+</data>
+
+Does the memory document satisfy every expected memory (satisfied), or is at least one expected
+memory missing or contradicted (not_satisfied)?"""
+
 CONVERSATION_EXPECTED_FACTS_PROMPT = """You are an expert evaluator checking whether the
 conversation covers every expected fact.
 

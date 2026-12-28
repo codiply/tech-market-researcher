@@ -31,3 +31,7 @@ class AgentBackendError(BaseTechMarketResearcherError):
 
 class MemoryError(BaseTechMarketResearcherError):  # pylint: disable=redefined-builtin
     """Raised when persistent memory cannot be set up, or a memory operation fails."""
+
+
+class BackgroundProcessError(BaseTechMarketResearcherError):
+    """Raised when a background process cannot be run, or fails."""

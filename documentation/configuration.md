@@ -89,13 +89,14 @@ The per-capability `include_in_interpreter` flags expose the capability's tools 
 
 ## Persistent memory
 
-The agent remembers its users across sessions through three independently switchable sub-features under `supervisor.memory`. `store` and `episodic_recall` reuse the postgres checkpointer's connection, so enabling either on a non-postgres checkpointer fails config validation at startup with an error naming the missing dependency. `files` is filesystem-based and has no such requirement.
+The agent remembers its users across sessions through four independently switchable sub-features under `supervisor.memory`. `store`, `episodic_recall` and `consolidation` reuse the postgres checkpointer's connection, so enabling any of them on a non-postgres checkpointer fails config validation at startup with an error naming the missing dependency. `files` is filesystem-based and has no such requirement. `consolidation` also writes into the store's per-user document, so enabling it with `store` off fails config validation too.
 
 The *Storage layout* table in design.md (Persistent memory) lists every schema and folder these sub-features use, which are read-only for the agent, and which are updated during a conversation.
 
 - `store` — semantic memory on the agent's Postgres via deepagents' `MemoryMiddleware` and `StoreBackend`. It keeps its own schema (`schema_name`, default `memory`) so memory rows never mix with checkpoint rows, and holds two `AGENTS.md` documents: a per-user one (preferences, companies covered) under a user namespace, and an agent-scoped one (learned heuristics) shared across the deployment. `user_scoped_agent_memory` (default `false`) scopes that agent-scoped document per user instead — the evals set it `true` so one record's learned heuristics cannot leak into another record's or run's. The agent reads both at session start and updates them mid-conversation.
 - `files` — per-user memory files (`interests.md`, `portfolio.md`, `preferences.md`) on the filesystem backend under `root_dir`, plus an org-level policy memory under `policy_dir`. Both are mounted through the composite backend under `/memories/`, so the file tools reach them like any other path. The policy memory is read-only — a filesystem permission denies writes to `/memories/policy/**`. `policy_dir` must exist, or the agent fails at startup; the policy content is its `AGENTS.md`.
 - `episodic_recall` — a `search_past_conversations` tool for looking up the agent's own past conversations with the same user ("last time you researched vendor X, we found ..."). Threads are scoped to the current user and ranked by the supervisor's model for relevance, falling back to recency when the ranking model is unavailable.
+- `consolidation` — background memory consolidation ("sleep-time compute"): the `memory_consolidation` background process reads the user's recent conversations from the checkpointer, merges the durable facts into the user's semantic memory document (the store's per-user `AGENTS.md`) with its model, and writes the updated document back, so later sessions start with the consolidated memory. It runs off the conversation hot path — never adding latency to a turn. A production system would trigger it from a scheduler (e.g. a periodic sweep), but here the trigger point is chosen manually: from the UIs (a "Consolidate memory" button: the user in the User ID box, or every user when the box is empty), and by eval records that declare it in their `background_processes` hooks (typically in `before_conversation`, after the replay of previous conversations, so the conversation under test starts with the consolidated memory; see design.md). `memory_consolidation` requires a user id and consolidates strictly (failures raise); the separate `memory_consolidation_all_users` process sweeps every user best-effort (one user's failure is logged, never sinks the sweep), so the sweep can't be triggered by accident. Evals keep a disallowed list of background processes: a record may not declare the sweep, since it acts on users beyond the record's eval user.
 
 ```yaml
 supervisor:
@@ -117,9 +118,19 @@ supervisor:
       max_threads_scanned: 50
       # Upper bound on past conversations returned to the agent.
       max_results: 5
+    consolidation:
+      enabled: true
+      # Upper bound on the user's most recent conversations considered per run.
+      max_conversations: 10
+      # Model the merge runs on; the common config pins it to the supervisor's model, and
+      # mixins that switch the supervisor's model pin the same model here.
+      model:
+        provider: mlflow_gateway
+        name: omlx.Qwen4-35B-A3B-oQ4h-mtp
+        max_input_tokens: 225280
 ```
 
-Each sub-feature defaults to `enabled: false`; omit its section or set `enabled: false` to disable it. The common agent config enables all three.
+Each sub-feature defaults to `enabled: false`; omit its section or set `enabled: false` to disable it. The common agent config enables all four.
 
 ## Rubric-gated reports
 

@@ -20,9 +20,11 @@ from mlflow.genai.scorers import Scorer
 from mlflow.pyfunc.context import Context, get_prediction_context, set_prediction_context
 from mlflow.tracing.processor.base_mlflow import flush_all_batch_processors
 from opentelemetry import context as otel_context
-from pydantic import ConfigDict, Field
+from pydantic import ConfigDict, Field, ValidationError
 
-from evaluations.common.constants import EVALS_RUN_NAME_PREFIX, EVALS_SESSION_ID_PREFIX, EVALS_USER_ID
+from bootstrapping.datasets.model import BackgroundProcessHooks
+from evaluations.common.background import run_background_processes
+from evaluations.common.constants import EVALS_RUN_NAME_PREFIX, EVALS_SESSION_ID_PREFIX
 from evaluations.common.conversation import ensure_checkpointer, is_goal_record, run_conversation
 from evaluations.common.eval_user import build_eval_user_id
 from evaluations.common.filtering import format_record_list, matches_any_pattern
@@ -181,12 +183,16 @@ def _eval_user_id(record: DatasetRecord, run_id: str) -> str:
     """The eval user id for a record, derived from its unique id tag and the run id.
 
     The id encodes the record, so the record runs as its own user and its memory cannot leak from
-    another record or run. Falls back to the default evals user when the record carries no unique
-    id tag (the tag is always set at bootstrap, so this is only a safety net).
+    another record or run. The record must carry a unique id tag (always set at bootstrap); a
+    record without one raises, so no two records can ever share a user.
     """
     unique_id = (record.tags or {}).get("unique_id")
     if not unique_id:
-        return EVALS_USER_ID
+        msg = (
+            "A record carries no unique_id tag, but every record must run as its own generated "
+            "eval user. Re-upload the dataset through the bootstrap, which stamps every record."
+        )
+        raise ValueError(msg)
     return build_eval_user_id(unique_id, run_id)
 
 
@@ -206,19 +212,50 @@ def _record_previous_conversations(record: DatasetRecord) -> list[dict[str, str]
     return [conversation for conversation in parsed if isinstance(conversation, dict)]
 
 
+def _record_background_hooks(record: DatasetRecord) -> BackgroundProcessHooks:
+    """The record's background-process hooks, parsed from its JSON tag (empty when absent)."""
+    raw = (record.tags or {}).get("background_processes")
+    if not raw:
+        return BackgroundProcessHooks()
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        msg = (
+            f"Record {_unique_id(record)} has a malformed background_processes tag. The bootstrap "
+            "upload validates records, so the dataset must have been altered after upload; "
+            "re-upload it."
+        )
+        raise ValueError(msg) from exc
+    try:
+        return BackgroundProcessHooks.model_validate(parsed)
+    except ValidationError as exc:
+        msg = (
+            f"Record {_unique_id(record)} has an invalid background_processes tag. The bootstrap "
+            "upload validates records, so the dataset must have been altered after upload; "
+            "re-upload it."
+        )
+        raise ValueError(msg) from exc
+
+
 def _unique_id(record: DatasetRecord) -> str | None:
     """The record's unique id tag, if any."""
     return (record.tags or {}).get("unique_id")
 
 
 def _record_context_with_user(record: DatasetRecord, run_id: str) -> dict[str, str]:
-    """The record's input context with the eval user id injected when the record sets none.
+    """The record's input context with the eval user id injected.
 
-    A record that explicitly sets its own ``user_id`` keeps its value (the record context wins);
-    injection only fills the default.
+    The eval user id always wins: every record runs as its own user, so a record cannot pin one.
+    The dataset loader rejects a context ``user_id``; a hand-uploaded record's value is overridden
+    here with a warning.
     """
     context = dict((record.inputs or {}).get("context") or {})
-    context.setdefault("user_id", _eval_user_id(record, run_id))
+    if "user_id" in context:
+        logger.warning(
+            "Record %s sets a user_id in its input context; the eval user id overrides it.",
+            _unique_id(record),
+        )
+    context["user_id"] = _eval_user_id(record, run_id)
     return context
 
 
@@ -419,6 +456,17 @@ def _run_scripted_part(
     if not data:
         return
 
+    # The after-conversation background processes are per record, and predict_fn only sees the
+    # record's context, so they are keyed by the eval user id the context carries. Only records
+    # with expectations run (the same filter as `data`), so only theirs are mapped.
+    after_triggers_by_user = {
+        _record_context_with_user(record, eval_agent.run_id)["user_id"]: _record_background_hooks(
+            record
+        ).after_conversation
+        for record in records
+        if record.expectations
+    }
+
     def predict_fn(messages: list[dict[str, str]], context: dict[str, str]) -> dict[str, Any]:
         """Run the record's turns as one agent session and return the full transcript.
 
@@ -437,7 +485,15 @@ def _run_scripted_part(
             async def run_record() -> dict[str, Any]:
                 token = otel_context.attach(parent_context)
                 try:
-                    return await _predict_fn_for(eval_agent.agent, messages, context, prediction_context)
+                    result = await _predict_fn_for(eval_agent.agent, messages, context, prediction_context)
+                    user_id = context.get("user_id", "")
+                    if after_triggers_by_user.get(user_id):
+                        await run_background_processes(eval_agent.agent, user_id, after_triggers_by_user[user_id])
+                    # Attach the user's memory document after the conversation (and its
+                    # after-conversation processes) have run, so the expected_memory scorer judges
+                    # what the agent left in memory. "" when the memory store is off.
+                    result["memory_document"] = await eval_agent.agent.read_user_memory_document(user_id)
+                    return result
                 finally:
                     otel_context.detach(token)
 
@@ -488,26 +544,56 @@ def _run_harness(
             len(goal_records),
             ", ".join(config.dataset_names),
         )
-        _replay_previous_conversations(eval_agent, records)
+        _run_record_setup(eval_agent, records)
         _run_scripted_part(config, eval_agent, scripted_records, scorer_filters)
         _run_simulated_part(config, eval_agent, goal_records, scorer_filters)
 
 
-def _replay_previous_conversations(eval_agent: EvalAgentParams, records: list[DatasetRecord]) -> None:
-    """Replay every record's previous conversations for its eval user, before the parts run.
+def _run_record_setup(eval_agent: EvalAgentParams, records: list[DatasetRecord]) -> None:
+    """Set up every record's eval user before the parts run.
 
-    The agent runs on a dedicated event loop, so each replay is dispatched there and awaited.
+    Each record's previous conversations are replayed for its eval user, then its declared
+    before-conversation background processes run, so the evaluated conversation starts with the
+    processes' effects (e.g. the consolidated memory). Records that declare no processes run
+    none, and records whose conversation will not run (scripted records without expectations)
+    are skipped entirely. The agent runs on a dedicated event loop, so each step is dispatched
+    there and awaited.
     """
     for record in records:
-        previous_conversations = _record_previous_conversations(record)
-        if not previous_conversations:
+        hooks = _record_background_hooks(record)
+        if _is_goal_record(record):
+            # The simulator drives goal-based conversations and has no post-conversation point,
+            # so they cannot run after-conversation processes or be judged on the memory they
+            # leave behind.
+            if hooks.after_conversation:
+                raise ValueError(
+                    f"Record {_unique_id(record)} is goal-based and declares after_conversation "
+                    "background processes, but the simulator has no post-conversation point; "
+                    "move the record to scripted messages or drop the declaration."
+                )
+            if record.expectations and record.expectations.get("expected_memory"):
+                raise ValueError(
+                    f"Record {_unique_id(record)} is goal-based and declares expected_memory, "
+                    "but the expected_memory scorer only runs on scripted records; move the "
+                    "record to scripted messages or drop the declaration."
+                )
+        elif not record.expectations:
+            # The scripted part runs only records with expectations, so this record's conversation
+            # will not run; skip its setup (replay and the before hooks) rather than doing work no
+            # conversation will use.
             continue
-        asyncio.run_coroutine_threadsafe(
-            replay_previous_conversations(
-                eval_agent.agent, previous_conversations, _eval_user_id(record, eval_agent.run_id)
-            ),
-            eval_agent.loop,
-        ).result()
+        user_id = _eval_user_id(record, eval_agent.run_id)
+        previous_conversations = _record_previous_conversations(record)
+        if previous_conversations:
+            asyncio.run_coroutine_threadsafe(
+                replay_previous_conversations(eval_agent.agent, previous_conversations, user_id),
+                eval_agent.loop,
+            ).result()
+        if hooks.before_conversation:
+            asyncio.run_coroutine_threadsafe(
+                run_background_processes(eval_agent.agent, user_id, hooks.before_conversation),
+                eval_agent.loop,
+            ).result()
 
 
 class MlflowEvaluateParams(BasePydanticModel):

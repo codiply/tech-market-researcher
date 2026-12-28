@@ -1,7 +1,7 @@
 """Supervisor agent backed by the MLflow AI Gateway."""
 
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timezone
 from typing import Any
 
@@ -15,6 +15,11 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.store.postgres.aio import AsyncPostgresStore
 from pydantic import ConfigDict
 
+from tech_market_researcher.agents.background_processes import (
+    BackgroundProcessHandler,
+    BackgroundProcessManager,
+    build_background_processes,
+)
 from tech_market_researcher.capabilities.builders import (
     build_agent_middlewares,
     build_agent_tools,
@@ -42,6 +47,7 @@ from tech_market_researcher.core.memory import (
     build_memory_permissions,
     build_memory_routes,
     create_memory_store,
+    read_memory_document,
 )
 from tech_market_researcher.core.models import build_chat_model
 from tech_market_researcher.core.observability import agent_trace_context, setup_observability
@@ -54,13 +60,15 @@ logger = logging.getLogger(__name__)
 class TechMarketResearcherAgent:
     """The agent, wrapping each invocation in MLflow tracing with session and agent metadata."""
 
-    def __init__(
+    def __init__(  # pylint: disable=too-many-arguments,too-many-positional-arguments
         self,
         agent: CompiledStateGraph[Any, Any],
         environment: str,
         async_releasable_resources: Sequence[AsyncReleasableResource] = (),
         rubric: str | None = None,
         available_tools: str | None = None,
+        background_processes: Mapping[str, BackgroundProcessHandler] | None = None,
+        memory_store: AsyncPostgresStore | None = None,
     ) -> None:
         self._agent = agent
         self._environment = environment
@@ -69,6 +77,11 @@ class TechMarketResearcherAgent:
         self._rubric = rubric
         # A readable description of the tools the agent can call; None when not provided.
         self._available_tools = available_tools
+        # The background processes runnable off the conversation hot path.
+        self._background_manager = BackgroundProcessManager(background_processes or {})
+        # The semantic memory store, for reading a user's memory document off the hot path;
+        # None when the memory store is off.
+        self._memory_store = memory_store
 
     @property
     def checkpointer(self) -> Any:
@@ -79,6 +92,16 @@ class TechMarketResearcherAgent:
     def available_tools(self) -> str | None:
         """A readable description of the tools the agent can call; None when not provided."""
         return self._available_tools
+
+    async def read_user_memory_document(self, user_id: str) -> str:
+        """The user's semantic memory document; "" when the store is off or holds none yet.
+
+        Reads the same `AGENTS.md` document the agent reads at session start, so callers judge
+        exactly what the agent saw, including any background process's updates written before.
+        """
+        if self._memory_store is None:
+            return ""
+        return await read_memory_document(self._memory_store, user_id)
 
     async def ainvoke(
         self,
@@ -116,7 +139,12 @@ class TechMarketResearcherAgent:
         await self.close()
 
     async def close(self) -> None:
-        """Release the agent's async resources, in the order they were provided."""
+        """Release the agent's async resources, in the order they were provided.
+
+        In-flight background processes are awaited first (and cancelled if they outlive the
+        shutdown wait), so no task is left pending when the event loop stops.
+        """
+        await self._background_manager.await_pending()
         for resource in self._async_releasable_resources:
             await resource.close()
 
@@ -156,6 +184,18 @@ class TechMarketResearcherAgent:
         ]
         logger.debug("Listed %d session(s) for user=%s", len(sessions), context.user_id)
         return sessions
+
+    async def run_background_process(
+        self,
+        process_name: str,
+        params: Mapping[str, Any] | None = None,
+        wait: bool = True,
+    ) -> Any:
+        """Run a registered background process off the conversation hot path.
+
+        See BackgroundProcessManager.run for the behavior and parameters.
+        """
+        return await self._background_manager.run(process_name, params, wait)
 
 
 def _apply_config_mutations(
@@ -213,8 +253,8 @@ async def _build_deep_agent(
 
 async def _build_memory_store_and_routes(
     config: ApplicationConfig,
-) -> tuple[dict[str, BackendProtocol], list[AsyncReleasableResource]]:
-    """Create the memory store (when enabled) and the composite backend's memory routes.
+) -> tuple[AsyncPostgresStore | None, dict[str, BackendProtocol], list[AsyncReleasableResource]]:
+    """Create the memory store (when enabled), the composite backend's memory routes and the store.
 
     The store reuses the checkpointer's postgres connection (validated to be postgres whenever memory
     needs it), keeping its own schema.
@@ -226,10 +266,10 @@ async def _build_memory_store_and_routes(
         assert config.supervisor.checkpointer.postgres is not None
         store, store_resource = await create_memory_store(config.supervisor.checkpointer.postgres, memory.store)
         resources.append(store_resource)
-    return build_memory_routes(memory, store), resources
+    return store, build_memory_routes(memory, store), resources
 
 
-async def create_agent(
+async def create_agent(  # pylint: disable=too-many-locals
     args: AgentCommandLineArguments,
     config_mutations_hooks: list[Callable[[ApplicationConfig], None]] | None = None,
 ) -> TechMarketResearcherAgent:
@@ -260,13 +300,14 @@ async def create_agent(
     try:
         checkpointer_wrapper = await get_checkpointer(config.supervisor.checkpointer)
         async_releasable_resources.append(checkpointer_wrapper)
-        memory_routes, memory_resources = await _build_memory_store_and_routes(config)
+        memory_store, memory_routes, memory_resources = await _build_memory_store_and_routes(config)
         async_releasable_resources.extend(memory_resources)
         backend, backend_resources = build_agent_backend(config.supervisor.backend, memory_routes)
         async_releasable_resources.extend(backend_resources)
         skills = materialize_skill_bundles(backend, config.supervisor.skill_bundles)
         built_agent = await _build_deep_agent(config, model, checkpointer_wrapper.checkpointer, backend, skills)
         write_debug_dumps(config.debug, built_agent.agent)
+        background_processes = build_background_processes(config, memory_store, checkpointer_wrapper.checkpointer)
     except BaseException:
         # The caller never receives the agent, so it cannot release the resources itself.
         for resource in async_releasable_resources:
@@ -278,4 +319,6 @@ async def create_agent(
         async_releasable_resources=tuple(async_releasable_resources),
         rubric=built_agent.rubric,
         available_tools=built_agent.available_tools,
+        background_processes=background_processes,
+        memory_store=memory_store,
     )

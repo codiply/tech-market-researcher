@@ -3,6 +3,12 @@ supervisor:
     provider: omlx
     name: Inkling-2-Mini-oQ4e-mtp
     max_input_tokens: 524288
+  memory:
+    consolidation:
+      model:
+        provider: omlx
+        name: Inkling-2-Mini-oQ4e-mtp
+        max_input_tokens: 524288
   rubric:
     model:
       provider: omlx

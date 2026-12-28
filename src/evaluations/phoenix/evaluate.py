@@ -9,15 +9,18 @@ from typing import Any
 
 from phoenix.client import AsyncClient
 from phoenix.client.resources.datasets import Dataset
+from phoenix.client.resources.experiments.types import Evaluator as ClientEvaluator
 from phoenix.client.resources.experiments.types import RanExperiment
-from pydantic import Field
+from pydantic import Field, ValidationError
 
-from evaluations.common.constants import EVALS_RUN_NAME_PREFIX, EVALS_USER_ID
+from bootstrapping.datasets.model import BackgroundProcessHooks
+from evaluations.common.background import run_background_processes
+from evaluations.common.constants import EVALS_RUN_NAME_PREFIX
 from evaluations.common.conversation import is_goal_record, run_conversation
 from evaluations.common.eval_user import build_eval_user_id
 from evaluations.common.filtering import format_record_list, matches_any_pattern
 from evaluations.common.replay import replay_previous_conversations
-from evaluations.phoenix.configuration import PhoenixEvaluationConfig
+from evaluations.phoenix.configuration import PhoenixEvaluationConfig, SimulatorConfig
 from evaluations.phoenix.evaluators.applicability import ApplicabilityFunction
 from evaluations.phoenix.evaluators.builders import EvaluatorType, build_evaluators_list
 from evaluations.phoenix.evaluators.session import SessionEvaluatorType, build_session_evaluators_list
@@ -41,6 +44,22 @@ async def _predict_fn_for(agent: TechMarketResearcherAgent, example_input: Mappi
     harness adds the agent's ``available_tools`` description on top (see ``task`` below).
     """
     return await run_conversation(agent, example_input)
+
+
+def _example_background_hooks(metadata: Mapping[str, Any] | None) -> BackgroundProcessHooks:
+    """The example's background-process hooks, from its metadata (empty when absent)."""
+    raw = (metadata or {}).get("background_processes")
+    if not raw:
+        return BackgroundProcessHooks()
+    try:
+        return BackgroundProcessHooks.model_validate(raw)
+    except ValidationError as exc:
+        msg = (
+            f"Example {(metadata or {}).get('unique_id')} has an invalid background_processes "
+            "metadata. The bootstrap upload validates records, so the dataset must have been "
+            "altered after upload; re-upload it."
+        )
+        raise ValueError(msg) from exc
 
 
 def _run_name(run_id: str) -> str:
@@ -116,6 +135,74 @@ class PhoenixEvaluateParams(BasePydanticModel):
     run_id: str
 
 
+def _example_input_for_eval_user(
+    example_input: Mapping[str, Any],
+    metadata: Mapping[str, Any] | None,
+    run_id: str,
+) -> tuple[dict[str, Any], str]:
+    """The example input rewritten to run as its own eval user, plus that user's id.
+
+    The eval user id is derived from the example's unique id and the run id, so the record runs as
+    its own user and its memory cannot leak from another record or run. The id is injected into the
+    example's context so build_runtime_context picks it up; it always wins: every example runs as
+    its own user, so an example cannot pin one. The dataset loader rejects a context user_id; a
+    hand-uploaded example's value is overridden here with a warning.
+    """
+    unique_id = str((metadata or {}).get("unique_id") or "")
+    # Validated up front for every example; the guard keeps a hand-crafted task call from ever
+    # landing on a shared fallback user.
+    if not unique_id:
+        raise ValueError("An example carries no unique_id, but every example must run as its own generated eval user.")
+    eval_user_id = build_eval_user_id(unique_id, run_id)
+    rewritten = dict(example_input)
+    context = dict(rewritten.get("context") or {})
+    if "user_id" in context:
+        logger.warning(
+            "Example %s sets a user_id in its context; the eval user id overrides it.",
+            unique_id,
+        )
+    context["user_id"] = eval_user_id
+    rewritten["context"] = context
+    return rewritten, eval_user_id
+
+
+def _build_session_evaluators_for_goal_examples(
+    config: PhoenixEvaluationConfig,
+    evaluator_filters: Sequence[str],
+    goal_examples: Sequence[Mapping[str, Any]],
+    record_applicability: Mapping[str, ApplicabilityFunction],
+) -> tuple[SimulatorConfig | None, list[ClientEvaluator], dict[str, ApplicabilityFunction]]:
+    """The simulator and session-level evaluators for a run's goal-based examples.
+
+    Returns empty session evaluators and a ``None`` simulator when the dataset has no goal-based
+    examples. Otherwise requires a simulator section in the config and checks that the two
+    evaluator families stay name-disjoint: the experiment registry keys evaluators by name, so a
+    record-level and a session-level evaluator sharing a name would silently drop one of the pair.
+    """
+    if not goal_examples:
+        return None, [], {}
+    simulator = config.simulator
+    if simulator is None:
+        raise ValueError(
+            f"The dataset contains {len(goal_examples)} goal-based example(s), but the config has no "
+            "'simulator' section; set the simulated user model and turn cap to run them."
+        )
+    session_evaluators, session_applicability = build_session_evaluators_list(config, evaluator_filters)
+    overlapping = set(record_applicability) & set(session_applicability)
+    if overlapping:
+        raise ValueError(
+            "Record-level and session-level evaluators share names, which the experiment "
+            f"registry cannot keep apart: {', '.join(sorted(overlapping))}.",
+        )
+    logger.info(
+        "Simulating %d conversation(s) with the user model '%s' (max %d turn(s)).",
+        len(goal_examples),
+        simulator.user_model_name,
+        simulator.max_turns,
+    )
+    return simulator, session_evaluators, session_applicability
+
+
 def _log_missing_evaluations(
     ran_experiment: RanExperiment,
     examples: Sequence[Mapping[str, Any]],
@@ -173,21 +260,69 @@ def _log_missing_evaluations(
         )
 
 
+def _experiment_run_kwargs(config: PhoenixEvaluationConfig) -> dict[str, Any]:
+    """The Phoenix experiment-run kwargs derived from the harness config.
+
+    Phoenix's sync API runs serially; the async API's `concurrency` parameter controls how many
+    tasks and evaluations run in parallel. Unset/0 leaves the Phoenix default (3). `timeout` is the
+    per-task execution timeout in seconds; unset leaves the Phoenix default (60), which cancels and
+    re-queues agent turns that take longer than that.
+    """
+    extra: dict[str, Any] = {}
+    if config.harness.max_concurrent:
+        extra["concurrency"] = config.harness.max_concurrent
+    if config.harness.task_timeout_seconds:
+        extra["timeout"] = config.harness.task_timeout_seconds
+    return extra
+
+
+def _validate_example_unique_ids(examples: Sequence[Mapping[str, Any]]) -> None:
+    """Raise when an example carries no unique id.
+
+    Every example runs as its own generated eval user, derived from its unique id and the run id;
+    an example without one has no user to generate it for, so the run fails instead of sharing a
+    fallback user with any other example.
+    """
+    for example in examples:
+        if not (example.get("metadata") or {}).get("unique_id"):
+            raise ValueError(
+                f"Example {example.get('id')} carries no unique_id metadata, but every example must "
+                "run as its own generated eval user. Re-upload the dataset through the bootstrap, "
+                "which stamps every example."
+            )
+
+
+def _validate_goal_examples(goal_examples: Sequence[Mapping[str, Any]]) -> None:
+    """Raise when a goal-based example declares something the scripted-only evaluator cannot judge.
+
+    The expected_memory evaluator judges scripted examples only, and the memory document it judges
+    is attached after the task run, so goal-based examples cannot declare the memory expectations or
+    the after-conversation processes that feed them; mirrors the MLflow harness.
+    """
+    for example in goal_examples:
+        hooks = _example_background_hooks(example.get("metadata"))
+        example_id = example.get("id")
+        if hooks.after_conversation:
+            raise ValueError(
+                f"Example {example_id} is goal-based and declares after_conversation background "
+                "processes, but the expected_memory evaluator judges scripted examples only; "
+                "move the example to scripted turns or drop the declaration."
+            )
+        if (example.get("output") or {}).get("expected_memory"):
+            raise ValueError(
+                f"Example {example_id} is goal-based and declares expected_memory, but the "
+                "expected_memory evaluator judges scripted examples only; move the example to "
+                "scripted turns or drop the declaration."
+            )
+
+
 def phoenix_evaluate(params: PhoenixEvaluateParams) -> None:
     """Evaluate the agent against the Phoenix dataset named by the config using its evaluators."""
     config = params.config
     _validate_evaluator_filters(params.evaluator_filters)
     evaluators, applicability = build_evaluators_list(config, params.evaluator_filters)
 
-    # Phoenix's sync API runs serially; the async API's `concurrency` parameter controls how
-    # many tasks and evaluations run in parallel. Unset/0 leaves the Phoenix default (3).
-    # `timeout` is the per-task execution timeout in seconds; unset leaves the Phoenix
-    # default (60), which cancels and re-queues agent turns that take longer than that.
-    extra: dict[str, Any] = {}
-    if config.harness.max_concurrent:
-        extra["concurrency"] = config.harness.max_concurrent
-    if config.harness.task_timeout_seconds:
-        extra["timeout"] = config.harness.task_timeout_seconds
+    extra = _experiment_run_kwargs(config)
 
     async def run() -> None:
         # The checkpointer binds to the loop it is built on, so build the agent on the same loop.
@@ -204,6 +339,11 @@ def phoenix_evaluate(params: PhoenixEvaluateParams) -> None:
             len(goal_examples),
             config.dataset_name,
         )
+        _validate_example_unique_ids(dataset.examples)
+        _validate_goal_examples(goal_examples)
+        simulator, session_evaluators, session_applicability = _build_session_evaluators_for_goal_examples(
+            config, params.evaluator_filters, goal_examples, applicability
+        )
         if not goal_examples and not evaluators:
             raise ValueError(
                 "The evaluator filter(s) select session evaluators only, but the dataset contains no "
@@ -211,31 +351,8 @@ def phoenix_evaluate(params: PhoenixEvaluateParams) -> None:
             )
         # Goal-based examples run through the conversation simulator, which needs the simulated
         # user model and turn cap from the config; scripted examples run as their turns directly.
-        simulator = config.simulator
-        if goal_examples:
-            if simulator is None:
-                raise ValueError(
-                    f"The dataset contains {len(goal_examples)} goal-based example(s), but the config has no "
-                    "'simulator' section; set the simulated user model and turn cap to run them."
-                )
-            session_evaluators, session_applicability = build_session_evaluators_list(config, params.evaluator_filters)
-            # The experiment registry keys evaluators by name, so a record-level and a session-level
-            # evaluator sharing a name would silently drop one of the pair; the two families must
-            # stay name-disjoint.
-            overlapping = set(applicability) & set(session_applicability)
-            if overlapping:
-                raise ValueError(
-                    "Record-level and session-level evaluators share names, which the experiment "
-                    f"registry cannot keep apart: {', '.join(sorted(overlapping))}."
-                )
-            evaluators.extend(session_evaluators)
-            applicability.update(session_applicability)
-            logger.info(
-                "Simulating %d conversation(s) with the user model '%s' (max %d turn(s)).",
-                len(goal_examples),
-                simulator.user_model_name,
-                simulator.max_turns,
-            )
+        evaluators.extend(session_evaluators)
+        applicability.update(session_applicability)
 
         async def task(  # pylint: disable-next=redefined-builtin
             input: Mapping[str, Any],
@@ -243,24 +360,18 @@ def phoenix_evaluate(params: PhoenixEvaluateParams) -> None:
         ) -> dict[str, Any]:
             """Run the example: its scripted turns, or a simulated conversation for goal-based ones.
 
-            The example's eval user id is derived from its unique id and the run id, so the
-            record runs as its own user and its memory cannot leak from another record or run. A
-            record's previous conversations are replayed for that user before the evaluated one.
+            The example runs as its own eval user derived from its unique id and the run id (see
+            ``_example_input_for_eval_user``). A record's previous conversations are replayed for
+            that user before the evaluated one, and the background processes it declares run
+            around the evaluated conversation.
             """
-            unique_id = str((metadata or {}).get("unique_id") or "")
-            # Fall back to the default evals user when the example carries no unique id (the
-            # metadata is always set at bootstrap, so this is only a safety net), mirroring the
-            # MLflow harness.
-            eval_user_id = build_eval_user_id(unique_id, params.run_id) if unique_id else EVALS_USER_ID
-            # Inject the eval user id into the example's context so build_runtime_context picks it
-            # up; a record that sets its own user_id keeps its value (the record context wins).
-            example_input = dict(input)
-            context = dict(example_input.get("context") or {})
-            context.setdefault("user_id", eval_user_id)
-            example_input["context"] = context
+            example_input, eval_user_id = _example_input_for_eval_user(input, metadata, params.run_id)
+            hooks = _example_background_hooks(metadata)
             previous_conversations = (metadata or {}).get("previous_conversations") or []
             if previous_conversations:
                 await replay_previous_conversations(agent, previous_conversations, eval_user_id)
+            if hooks.before_conversation:
+                await run_background_processes(agent, eval_user_id, hooks.before_conversation)
             if is_goal_record(example_input):
                 # Reached only for goal examples, which require a simulator (validated above).
                 assert simulator is not None
@@ -273,6 +384,12 @@ def phoenix_evaluate(params: PhoenixEvaluateParams) -> None:
                 )
             else:
                 result = await _predict_fn_for(agent, example_input)
+            if hooks.after_conversation:
+                await run_background_processes(agent, eval_user_id, hooks.after_conversation)
+            # Attach the user's memory document after the conversation (and its after-conversation
+            # processes) have run, so the expected_memory evaluator judges what the agent left in
+            # memory. "" when the memory store is off.
+            result["memory_document"] = await agent.read_user_memory_document(eval_user_id)
             # The tool evaluators judge the agent's calls against the tools it had; the agent
             # exposes them as a rendered description, identical for every example.
             result["available_tools"] = agent.available_tools or ""

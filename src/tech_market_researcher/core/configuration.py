@@ -311,6 +311,25 @@ class MemoryEpisodicRecallConfig(ToolCapabilityConfig):
     max_results: int = Field(default=5, ge=1)
 
 
+class MemoryConsolidationConfig(BasePydanticModel):
+    """Background memory consolidation ("sleep-time compute"). Omit the section (or set
+    enabled: false) to disable.
+
+    The `memory_consolidation` background process reads the user's recent conversations from the
+    checkpointer and merges the durable facts into the user's semantic memory document (the store's
+    per-user AGENTS.md), so later sessions start with the consolidated memory; the separate
+    `memory_consolidation_all_users` process sweeps every user. They run off the conversation hot
+    path — triggered manually from the UIs, and by the evals after a record's previous conversations
+    are replayed — so they never add latency to a turn.
+    """
+
+    enabled: bool = False
+    # Upper bound on the user's most recent conversations considered per run.
+    max_conversations: int = Field(default=10, ge=1)
+    # Model the merge runs on. Omit to inherit the supervisor's model.
+    model: ModelConfig | None = None
+
+
 class MemoryConfig(BasePydanticModel):
     """Persistent memory settings. Each sub-feature is independently switchable; omit a section (or
     set enabled: false) to disable it."""
@@ -318,6 +337,7 @@ class MemoryConfig(BasePydanticModel):
     store: MemoryStoreConfig = Field(default_factory=MemoryStoreConfig)
     files: MemoryFilesConfig = Field(default_factory=MemoryFilesConfig)
     episodic_recall: MemoryEpisodicRecallConfig = Field(default_factory=MemoryEpisodicRecallConfig)
+    consolidation: MemoryConsolidationConfig = Field(default_factory=MemoryConsolidationConfig)
 
 
 class SkillBundleConfig(BasePydanticModel):
@@ -613,15 +633,28 @@ class SupervisorConfig(BasePydanticModel):
         return self
 
     @model_validator(mode="after")
+    def _check_consolidation_requires_store(self) -> "SupervisorConfig":
+        # Consolidation writes the merged document into the store's per-user memory document, so it
+        # needs the store; fail loudly at startup rather than at the first consolidation run.
+        if self.memory.consolidation.enabled and not self.memory.store.enabled:
+            msg = (
+                "memory.consolidation writes into the store's semantic memory document; "
+                "set memory.store.enabled to true alongside it."
+            )
+            raise ConfigurationError(msg)
+        return self
+
+    @model_validator(mode="after")
     def _check_memory_postgres_requirements(self) -> "SupervisorConfig":
-        # The memory store and episodic recall read and write the agent's Postgres (the store
-        # reuses the checkpointer's connection), so they need the postgres checkpointer. Fail
-        # loudly at startup rather than at first memory use.
+        # The memory store, episodic recall and consolidation read and write the agent's Postgres
+        # (the store reuses the checkpointer's connection), so they need the postgres checkpointer.
+        # Fail loudly at startup rather than at first memory use.
         enabled_features = [
             feature_name
             for feature_name, enabled in (
                 ("memory.store", self.memory.store.enabled),
                 ("memory.episodic_recall", self.memory.episodic_recall.enabled),
+                ("memory.consolidation", self.memory.consolidation.enabled),
             )
             if enabled
         ]

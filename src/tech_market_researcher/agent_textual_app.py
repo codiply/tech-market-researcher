@@ -30,7 +30,12 @@ from textual_serve.server import Server, to_int
 from tech_market_researcher.agents.main import TechMarketResearcherAgent, create_agent
 from tech_market_researcher.core.arguments import AgentCommandLineArguments, get_args
 from tech_market_researcher.core.common import AgentRuntimeContext, BasePydanticModel, is_rubric_grader_message
-from tech_market_researcher.core.constants import DEFAULT_TIME_ZONE, DEFAULT_USER_ID
+from tech_market_researcher.core.constants import (
+    BACKGROUND_PROCESS_MEMORY_CONSOLIDATION,
+    BACKGROUND_PROCESS_MEMORY_CONSOLIDATION_ALL_USERS,
+    DEFAULT_TIME_ZONE,
+    DEFAULT_USER_ID,
+)
 from tech_market_researcher.core.environment import TAILSCALE_HOST_NAME
 
 # pylint: enable=wrong-import-position
@@ -132,6 +137,23 @@ class ChatApp(App):
         margin: 0 1 0 0;
     }
 
+    #button-row {
+        height: auto;
+        align: left middle;
+    }
+
+    #button-row Button {
+        width: 1fr;
+        margin: 0 1 0 0;
+    }
+
+    /* Apply gets an explicit orange; Textual's variants have no orange of their own. */
+    #apply {
+        background: #cc7722;
+        color: $surface;
+        border: round #cc7722;
+    }
+
     #composer-row {
         height: 3;
         align: left middle;
@@ -186,7 +208,11 @@ class ChatApp(App):
             yield Input(value=DEFAULT_USER_ID, id="user-id")
             yield Input(value=self._default_session_id, id="session-id")
             yield Input(value=DEFAULT_TIME_ZONE, id="time-zone")
+        # The buttons sit on their own line below the boxes, side by side.
+        with Horizontal(id="button-row"):
             yield Button("Apply", id="apply")
+            yield Button("Consolidate memory", variant="success", id="consolidate")
+            yield Button("Consolidate all users' memory", variant="success", id="consolidate-all")
         yield OptionList(id="messages")
         with Horizontal(id="composer-row"):
             yield Input(placeholder="Ask the researcher...", id="message")
@@ -263,6 +289,15 @@ class ChatApp(App):
             self._submit_message()
         elif event.button.id == "apply":
             self._apply_context()
+        elif event.button.id == "consolidate":
+            # Read the user id on the UI thread; the worker runs off it.
+            user_id = self.query_one("#user-id", Input).value.strip()
+            if not user_id:
+                self._notify(Text("Memory consolidation skipped: no user id.", style="bold yellow"))
+            else:
+                self._run_consolidation(BACKGROUND_PROCESS_MEMORY_CONSOLIDATION, {"user_id": user_id})
+        elif event.button.id == "consolidate-all":
+            self._run_consolidation(BACKGROUND_PROCESS_MEMORY_CONSOLIDATION_ALL_USERS, {})
 
     @work(thread=True, exclusive=True, group="agent-turn")
     def _run_turn(self, message: str) -> None:
@@ -281,6 +316,21 @@ class ChatApp(App):
         finally:
             # Re-enable the composer even when the turn failed.
             self.app.call_from_thread(self._set_busy, False)
+
+    @work(thread=True, exclusive=True, group="consolidation")
+    def _run_consolidation(self, process_name: str, params: dict[str, str]) -> None:
+        """Run one memory consolidation process in a background thread, off the UI.
+
+        The outcome lands in the transcript as a transient line.
+        """
+        agent = self._agent
+        assert agent is not None  # Created in on_mount, which always runs before user input.
+        try:
+            result = self._run_on_agent_loop(agent.run_background_process(process_name, params))
+            self.app.call_from_thread(self._notify, Text(f"Memory consolidation: {result}", style="bold green"))
+        # Surface any failure as a transient line instead of crashing the session.
+        except Exception as error:  # pylint: disable=broad-exception-caught
+            self.app.call_from_thread(self._notify, Text(f"Memory consolidation failed: {error}", style="bold red"))
 
     def _notify(self, message: Text) -> None:
         """Append a transient line to the transcript, used to surface errors."""

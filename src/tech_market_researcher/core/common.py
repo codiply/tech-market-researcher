@@ -67,3 +67,11 @@ def is_rubric_grader_message(message: BaseMessage) -> bool:
         message.name == RUBRIC_GRADER_MESSAGE_SOURCE
         or message.additional_kwargs.get("lc_source") == RUBRIC_GRADER_MESSAGE_SOURCE
     )
+
+
+def truncate_text(text: str, max_chars: int) -> str:
+    """Truncate text to max_chars on a character boundary, marking the cut."""
+    text = " ".join(text.split())
+    if len(text) <= max_chars:
+        return text
+    return text[: max_chars - 1].rstrip() + "…"

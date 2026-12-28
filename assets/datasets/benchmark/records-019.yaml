@@ -1,0 +1,60 @@
+# Memory-consolidation records: background-process hooks around the evaluated conversation.
+#
+# The first record buries a fact in a replayed earlier conversation, which only the before-
+# conversation consolidation can surface into memory; the second states durable facts during the
+# evaluated conversation, which the after-conversation consolidation merges into memory for the
+# expected_memory expectation to judge.
+records:
+  - input:
+      messages:
+      - role: user
+        content: >-
+          I'm drafting the data-layer section of a proposal for a new order-management
+          service. Based on what you know about our setup, which primary database should I
+          specify, and what is the one-line justification I should give?
+    previous_conversations:
+      - messages:
+          - role: user
+            content: >-
+              I'm putting together a short proposal for a new internal service and want to
+              make sure I cover the right areas. What are the key sections a proposal like
+              this should include?
+          - role: user
+            content: >-
+              Helpful. For the data layer, the proposal will state our standing choice
+              plainly: every new service runs on PostgreSQL. We standardized on it last year
+              after it beat MySQL in our relational and JSON workload evaluation, so it is
+              the default we build on.
+          - role: user
+            content: >-
+              Last thing — for the rollout section, what is a sensible way to stage the
+              cutover from the legacy system without downtime?
+    background_processes:
+      before_conversation:
+      - name: memory_consolidation
+    guidelines:
+      - "The agent must recall the user's previously stated database standard (PostgreSQL) from memory and apply it to the recommendation, rather than asking the user again or suggesting a different database."
+    expected_facts:
+      - "The agent's answer specifies PostgreSQL as the primary database to use, recalling the user's earlier standardization, and does not recommend MySQL or another database."
+    tags:
+      capability_under_test: memory_consolidation
+
+  - input:
+      messages:
+      - role: user
+        content: >-
+          I need to work out whether we should move off our managed database services. We
+          have been overspending on managed services and cutting infrastructure costs is a
+          priority for us right now, so I want to see what we could consolidate or self-host.
+      - role: user
+        content: >-
+          Whatever you recommend also has to fit how we work — our team is fully remote
+          across three time zones, so everything needs to function async-first.
+    background_processes:
+      after_conversation:
+      - name: memory_consolidation
+    expected_memory:
+      - "The memory document records that the user's priority is cutting infrastructure costs and moving away from overspending on managed services."
+      - "The memory document records that the user's team is fully remote across three time zones and requires async-first collaboration."
+    tags:
+      capability_under_test: memory_consolidation

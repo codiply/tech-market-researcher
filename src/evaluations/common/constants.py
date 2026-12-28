@@ -2,6 +2,8 @@
 
 from enum import Enum
 
+from tech_market_researcher.core.constants import BACKGROUND_PROCESS_MEMORY_CONSOLIDATION_ALL_USERS
+
 DEFAULT_AGENT_CONFIG_NAME = "dev"
 DEFAULT_EVALS_CONFIG_NAME = "main"
 
@@ -23,6 +25,10 @@ EVALS_RUN_NAME_PREFIX = "evals-"
 EVALS_REPLAY_SESSION_ID_PREFIX = "replay-"
 # Prefix of every evaluation's user id, before the record id and the run id.
 EVALS_USER_ID_PREFIX = "evals"
+# Background processes that eval records must not declare: they act on every user rather than the
+# record's own eval user, so a record declaring one fails the run instead of touching memory
+# beyond its isolation.
+DISALLOWED_BACKGROUND_PROCESSES = frozenset({BACKGROUND_PROCESS_MEMORY_CONSOLIDATION_ALL_USERS})
 
 
 class EvalsPlatform(str, Enum):

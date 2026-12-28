@@ -19,6 +19,7 @@ class MlflowExpectations(BaseModel):
     guidelines: list[str] | None = None
     expected_response: object | None = None
     expected_facts: list[str] | None = None
+    expected_memory: list[str] | None = None
     expected_tool_calls: list[dict[str, object]] | None = None
     source_documents: list[str] | None = None
 
@@ -42,6 +43,7 @@ def to_mlflow_record(record: DatasetRecord) -> MlflowDatasetRecord:
             guidelines=record.guidelines or None,
             expected_response=record.expected_response or None,
             expected_facts=record.expected_facts or None,
+            expected_memory=record.expected_memory or None,
             expected_tool_calls=(
                 [call.model_dump(exclude_none=True) for call in record.expected_tool_calls]
                 if record.expected_tool_calls
@@ -53,6 +55,7 @@ def to_mlflow_record(record: DatasetRecord) -> MlflowDatasetRecord:
             record.guidelines
             or record.expected_response
             or record.expected_facts
+            or record.expected_memory
             or record.expected_tool_calls
             or record.source_documents
         )
@@ -76,6 +79,10 @@ def to_mlflow_record(record: DatasetRecord) -> MlflowDatasetRecord:
         tags["previous_conversations"] = json.dumps(
             [conversation.model_dump() for conversation in record.previous_conversations]
         )
+    # The record's background-process hooks around the evaluated conversation are carried the same
+    # way: the harness reads them back per record, so only records that declare processes pay for them.
+    if record.background_processes.before_conversation or record.background_processes.after_conversation:
+        tags["background_processes"] = json.dumps(record.background_processes.model_dump())
     return MlflowDatasetRecord(
         inputs=record.input.dump(),
         expectations=expectations,

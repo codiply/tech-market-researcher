@@ -3,28 +3,28 @@
 import json
 import logging
 import re
-from typing import Any, cast
+from typing import Any
 
 from langchain.tools import ToolRuntime, tool
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import BaseMessage, HumanMessage
-from langgraph.checkpoint.base import BaseCheckpointSaver, Checkpoint
-from langgraph.checkpoint.serde.types import _DeltaSnapshot
-from langgraph.graph.message import add_messages
+from langchain_core.messages import HumanMessage
+from langgraph.checkpoint.base import BaseCheckpointSaver
 
-from tech_market_researcher.core.common import AgentRuntimeContext
+from tech_market_researcher.core.common import AgentRuntimeContext, truncate_text
 from tech_market_researcher.core.configuration import MemoryEpisodicRecallConfig
 from tech_market_researcher.core.constants import (
-    AGENT_CHECKPOINT_THREAD_ID_KEY,
-    AGENT_CHECKPOINT_USER_ID_METADATA_KEY,
     AGENT_EPISODIC_RECALL_DIGEST_MAX_CHARS,
     AGENT_EPISODIC_RECALL_RESULT_MAX_CHARS,
 )
+from tech_market_researcher.core.threads import (
+    latest_thread_checkpoints,
+    message_role,
+    message_text,
+    session_id,
+    thread_messages,
+)
 
 logger = logging.getLogger(__name__)
-
-# Threads are "{user_id}:{session_id}"; the part after the colon is the session id.
-_THREAD_ID_SEPARATOR = ":"
 
 # A JSON object in the ranking model's reply; braces are matched so nested objects survive.
 _JSON_OBJECT_RE = re.compile(r"\{.*\}", re.DOTALL)
@@ -47,52 +47,12 @@ _THREAD_DIGEST = """[{index}] session {session_id} (last activity {last_activity
     agent: {last_agent_message}"""
 
 
-def _message_role(message: Any) -> str | None:
-    """Return a message's role ("human"/"ai"/...), tolerating dict-shaped messages."""
-    if isinstance(message, BaseMessage):
-        return message.type
-    if isinstance(message, dict):
-        role = message.get("type") or message.get("role")
-        return str(role) if role is not None else None
-    return None
-
-
-def _message_text(message: Any) -> str:
-    """Return a message's text content, flattening content-block lists to plain text."""
-    content = message.content if isinstance(message, BaseMessage) else message.get("content", "")
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
-        parts: list[str] = []
-        for block in content:
-            if isinstance(block, str):
-                parts.append(block)
-            elif isinstance(block, dict) and block.get("type") == "text":
-                parts.append(str(block.get("text", "")))
-        return " ".join(part for part in parts if part)
-    return str(content)
-
-
-def _truncate(text: str, max_chars: int) -> str:
-    """Truncate text to max_chars on a character boundary, marking the cut."""
-    text = " ".join(text.split())
-    if len(text) <= max_chars:
-        return text
-    return text[: max_chars - 1].rstrip() + "…"
-
-
-def _session_id(thread_id: str) -> str:
-    """Extract the session id from a "{user_id}:{session_id}" thread id."""
-    _, _, session_id = thread_id.partition(_THREAD_ID_SEPARATOR)
-    return session_id or thread_id
-
-
 class _ThreadDigest:  # pylint: disable=too-few-public-methods
     """A compact summary of one past conversation, used for ranking and for the tool's result."""
 
     def __init__(self, thread_id: str, last_activity: str, first_user_message: str, last_agent_message: str) -> None:
         self.thread_id = thread_id
-        self.session_id = _session_id(thread_id)
+        self.session_id = session_id(thread_id)
         self.last_activity = last_activity
         self.first_user_message = first_user_message
         self.last_agent_message = last_agent_message
@@ -103,52 +63,16 @@ class _ThreadDigest:  # pylint: disable=too-few-public-methods
             index=index,
             session_id=self.session_id,
             last_activity=self.last_activity,
-            first_user_message=_truncate(self.first_user_message, AGENT_EPISODIC_RECALL_DIGEST_MAX_CHARS),
-            last_agent_message=_truncate(self.last_agent_message, AGENT_EPISODIC_RECALL_DIGEST_MAX_CHARS),
+            first_user_message=truncate_text(self.first_user_message, AGENT_EPISODIC_RECALL_DIGEST_MAX_CHARS),
+            last_agent_message=truncate_text(self.last_agent_message, AGENT_EPISODIC_RECALL_DIGEST_MAX_CHARS),
         )
-
-
-async def _thread_messages(checkpointer: BaseCheckpointSaver[Any], thread_id: str, checkpoint: Checkpoint) -> list[Any]:
-    """Return a thread's messages, reconstructing them from the delta-channel history when needed.
-
-    Postgres checkpointers offload large channels like ``messages`` into delta snapshots, so
-    the latest checkpoint no longer carries them inline; the delta history then holds the seed
-    plus every on-path write, which ``add_messages`` folds back into the full message list. A
-    seed offloaded as a ``_DeltaSnapshot`` carries the accumulated state in its ``value``.
-    """
-    inline = (checkpoint.get("channel_values") or {}).get("messages") or []
-    if inline:
-        return inline
-    try:
-        history = await checkpointer.aget_delta_channel_history(
-            config={"configurable": {AGENT_CHECKPOINT_THREAD_ID_KEY: thread_id}}, channels=["messages"]
-        )
-    except Exception:  # pylint: disable=broad-exception-caught
-        logger.warning("Episodic recall: delta history lookup failed for thread %s", thread_id, exc_info=True)
-        return []
-    entry = history.get("messages")
-    messages: list[Any] = []
-    if entry is not None:
-        seed = entry.get("seed")
-        if isinstance(seed, _DeltaSnapshot):
-            seed = seed.value
-        messages = list(seed or [])
-        for write in entry.get("writes") or []:
-            messages = cast("list[Any]", add_messages(messages, write[2]))
-    if messages:
-        logger.debug(
-            "Episodic recall: reconstructed %d message(s) for thread %s from the delta history",
-            len(messages),
-            thread_id,
-        )
-    return messages
 
 
 def _build_digest(thread_id: str, messages: list[Any], last_activity: str) -> _ThreadDigest | None:
     """Build a conversation digest from a thread's messages, or None when it holds no usable ones."""
-    first_user_message = next((_message_text(m) for m in messages if _message_role(m) in ("human", "user")), "")
+    first_user_message = next((message_text(m) for m in messages if message_role(m) in ("human", "user")), "")
     last_agent_message = next(
-        (_message_text(m) for m in reversed(messages) if _message_role(m) in ("ai", "assistant")), ""
+        (message_text(m) for m in reversed(messages) if message_role(m) in ("ai", "assistant")), ""
     )
     if not first_user_message and not last_agent_message:
         return None
@@ -167,24 +91,13 @@ async def _collect_thread_digests(
 ) -> list[_ThreadDigest]:
     """Collect one digest per past conversation of the user, newest first, capped at the scan limit.
 
-    Threads are matched on the user id tagged into the checkpoint metadata, so other users'
-    conversations are never seen. The latest checkpoint of each thread contributes its digest;
-    its messages come from the checkpoint itself, or from the delta-channel history when the
-    checkpointer offloads them out of the checkpoint.
+    The latest checkpoint of each thread contributes its digest; its messages come from the
+    checkpoint itself, or from the delta-channel history when the checkpointer offloads them
+    out of the checkpoint.
     """
-    metadata_filter: dict[str, Any] = {AGENT_CHECKPOINT_USER_ID_METADATA_KEY: user_id}
-    latest_by_thread: dict[str, Checkpoint] = {}
-    async for checkpoint_tuple in checkpointer.alist(None, filter=metadata_filter):
-        thread_id = checkpoint_tuple.config.get("configurable", {}).get(AGENT_CHECKPOINT_THREAD_ID_KEY)
-        if not thread_id or not thread_id.startswith(f"{user_id}{_THREAD_ID_SEPARATOR}"):
-            continue
-        checkpoint = checkpoint_tuple.checkpoint
-        current = latest_by_thread.get(thread_id)
-        if current is None or str(checkpoint.get("ts", "")) > str(current.get("ts", "")):
-            latest_by_thread[thread_id] = checkpoint
     digests: list[_ThreadDigest] = []
-    for thread_id, checkpoint in latest_by_thread.items():
-        messages = await _thread_messages(checkpointer, thread_id, checkpoint)
+    for thread_id, checkpoint in await latest_thread_checkpoints(checkpointer, user_id):
+        messages = await thread_messages(checkpointer, thread_id, checkpoint)
         digest = _build_digest(thread_id, messages, str(checkpoint.get("ts", "")))
         if digest is not None:
             digests.append(digest)
@@ -242,7 +155,7 @@ async def _rank_threads(
     except Exception:  # pylint: disable=broad-exception-caught
         logger.warning("Episodic recall ranking model call failed; falling back to recency", exc_info=True)
         return [(digest, "") for digest in digests[:max_results]]
-    reply = _message_text(response)
+    reply = message_text(response)
     pairs = _parse_ranking(reply, max_results)
     ranked: list[tuple[_ThreadDigest, str]] = []
     seen: set[int] = set()
@@ -262,8 +175,8 @@ def _format_results(ranked: list[tuple[_ThreadDigest, str]]) -> str:
     lines = [f"Found {len(ranked)} relevant past conversation(s):", ""]
     for digest, reason in ranked:
         lines.append(f"session {digest.session_id} (last activity {digest.last_activity}):")
-        lines.append(f"  user: {_truncate(digest.first_user_message, AGENT_EPISODIC_RECALL_RESULT_MAX_CHARS)}")
-        lines.append(f"  agent: {_truncate(digest.last_agent_message, AGENT_EPISODIC_RECALL_RESULT_MAX_CHARS)}")
+        lines.append(f"  user: {truncate_text(digest.first_user_message, AGENT_EPISODIC_RECALL_RESULT_MAX_CHARS)}")
+        lines.append(f"  agent: {truncate_text(digest.last_agent_message, AGENT_EPISODIC_RECALL_RESULT_MAX_CHARS)}")
         if reason:
             lines.append(f"  why relevant: {reason}")
         lines.append("")

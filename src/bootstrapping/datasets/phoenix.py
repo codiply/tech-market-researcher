@@ -48,6 +48,10 @@ def to_phoenix_example(record: DatasetRecord) -> PhoenixExample:
         metadata["previous_conversations"] = [
             conversation.model_dump() for conversation in record.previous_conversations
         ]
+    # The record's background-process hooks around the evaluated conversation, read back by the
+    # harness per example; examples that declare no processes carry no hooks.
+    if record.background_processes.before_conversation or record.background_processes.after_conversation:
+        metadata["background_processes"] = record.background_processes.model_dump()
     # A goal-based record's max_turns cap is stored as example metadata, not as an expectation:
     # the harness reads it as run metadata to bound the simulated conversation, mirroring the
     # MLflow harness reading the record's max_turns tag.
@@ -58,6 +62,8 @@ def to_phoenix_example(record: DatasetRecord) -> PhoenixExample:
         output["expected_response"] = record.expected_response
     if record.expected_facts:
         output["expected_facts"] = record.expected_facts
+    if record.expected_memory:
+        output["expected_memory"] = record.expected_memory
     if record.expected_tool_calls:
         output["expected_tool_calls"] = [call.model_dump(exclude_none=True) for call in record.expected_tool_calls]
     return PhoenixExample(

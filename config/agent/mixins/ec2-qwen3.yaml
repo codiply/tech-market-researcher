@@ -3,6 +3,12 @@ supervisor:
     provider: mlflow_gateway
     name: ec2.Qwen3-4B
     max_input_tokens: 24576
+  memory:
+    consolidation:
+      model:
+        provider: mlflow_gateway
+        name: ec2.Qwen3-4B
+        max_input_tokens: 24576
   rubric:
     model:
       provider: mlflow_gateway

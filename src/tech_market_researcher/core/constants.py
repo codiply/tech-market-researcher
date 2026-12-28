@@ -78,8 +78,10 @@ AGENT_MEMORY_POLICY_WRITE_DENY_PATTERN = "/memories/policy/**"
 # middleware resolves per invocation from the runtime context.
 AGENT_MEMORY_USER_ID_PLACEHOLDER = "{user_id}"
 AGENT_MEMORY_USER_FILE_NAMES = ("interests.md", "portfolio.md", "preferences.md")
-AGENT_MEMORY_STORE_USER_SOURCE = AGENT_MEMORY_STORE_USER_ROUTE + "AGENTS.md"
-AGENT_MEMORY_STORE_AGENT_SOURCE = AGENT_MEMORY_STORE_AGENT_ROUTE + "AGENTS.md"
+# File name of the semantic memory documents in the store.
+AGENT_MEMORY_STORE_FILE_NAME = "AGENTS.md"
+AGENT_MEMORY_STORE_USER_SOURCE = AGENT_MEMORY_STORE_USER_ROUTE + AGENT_MEMORY_STORE_FILE_NAME
+AGENT_MEMORY_STORE_AGENT_SOURCE = AGENT_MEMORY_STORE_AGENT_ROUTE + AGENT_MEMORY_STORE_FILE_NAME
 AGENT_MEMORY_POLICY_SOURCE = AGENT_MEMORY_POLICY_ROUTE + "AGENTS.md"
 
 # Store namespaces for the semantic memory. User memory is scoped per user; agent memory (learned
@@ -91,6 +93,18 @@ AGENT_MEMORY_STORE_AGENTS_NAMESPACE = ("memories", "agents")
 # the ranking prompt digest and for the tool result the agent sees.
 AGENT_EPISODIC_RECALL_DIGEST_MAX_CHARS = 400
 AGENT_EPISODIC_RECALL_RESULT_MAX_CHARS = 600
+# Memory consolidation (the memory_consolidation background process) prompt limits, in characters:
+# the per-message truncation of the conversation turns and the cap on the whole rendered transcript.
+AGENT_MEMORY_CONSOLIDATION_MESSAGE_MAX_CHARS = 2000
+AGENT_MEMORY_CONSOLIDATION_TRANSCRIPT_MAX_CHARS = 60000
+# Name of the background memory consolidation process, registered on the agent wrapper and
+# triggerable through TechMarketResearcherAgent.run_background_process.
+BACKGROUND_PROCESS_MEMORY_CONSOLIDATION = "memory_consolidation"
+# Name of the all-users memory consolidation sweep. A separate process, so the per-user one can
+# never sweep every user by accident (e.g. from an eval record or a caller without a user id).
+BACKGROUND_PROCESS_MEMORY_CONSOLIDATION_ALL_USERS = "memory_consolidation_all_users"
+# Seconds close() waits for in-flight background processes before cancelling them.
+BACKGROUND_PROCESS_SHUTDOWN_TIMEOUT_SECONDS = 60.0
 
 DEFAULT_USER_ID = "codiply"
 DEFAULT_TIME_ZONE = "Europe/Madrid"

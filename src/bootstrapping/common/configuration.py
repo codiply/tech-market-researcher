@@ -136,6 +136,7 @@ class DatasetFiltersConfig(BasePydanticModel):
 
     has_expected_response: bool | None = None
     has_expected_facts: bool | None = None
+    has_expected_memory: bool | None = None
     has_expected_tool_calls: bool | None = None
     has_goal: bool | None = None
     has_guidelines: bool | None = None
@@ -143,6 +144,7 @@ class DatasetFiltersConfig(BasePydanticModel):
     has_seeded_history: bool | None = None
     has_source_documents: bool | None = None
     has_previous_conversations: bool | None = None
+    has_background_processes: bool | None = None
 
     @model_validator(mode="after")
     def _check_dimensions(self) -> "DatasetFiltersConfig":

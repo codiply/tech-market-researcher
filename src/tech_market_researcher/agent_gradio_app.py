@@ -21,7 +21,12 @@ from langchain_core.messages import BaseMessage
 from tech_market_researcher.agents.main import TechMarketResearcherAgent, create_agent
 from tech_market_researcher.core.arguments import AgentCommandLineArguments, get_args
 from tech_market_researcher.core.common import AgentRuntimeContext, BasePydanticModel, is_rubric_grader_message
-from tech_market_researcher.core.constants import DEFAULT_TIME_ZONE, DEFAULT_USER_ID
+from tech_market_researcher.core.constants import (
+    BACKGROUND_PROCESS_MEMORY_CONSOLIDATION,
+    BACKGROUND_PROCESS_MEMORY_CONSOLIDATION_ALL_USERS,
+    DEFAULT_TIME_ZONE,
+    DEFAULT_USER_ID,
+)
 
 # pylint: enable=wrong-import-position
 
@@ -84,11 +89,13 @@ theme = gr.themes.Default(
 )
 
 
-def _build_ui(
+def _build_ui(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
     session_id: str,
     respond: Callable[[str], Awaitable[tuple[list[dict[str, str]], str, dict[str, Any]]]],
     update_submit_button: Callable[[str], dict[str, Any]],
     apply_context: Callable[[str, str, str], Awaitable[list[dict[str, str]]]],
+    consolidate_memory: Callable[[str, list[dict[str, str]] | None], Awaitable[list[dict[str, str]]]],
+    consolidate_all_memory: Callable[[list[dict[str, str]] | None], Awaitable[list[dict[str, str]]]],
     load_chatbot: Callable[[], Awaitable[tuple[list[dict[str, str]], str, str, str, dict[str, Any]]]],
 ) -> gr.Blocks:
     """Build the Gradio UI and wire up its events; callbacks close over the agent and context."""
@@ -99,7 +106,13 @@ def _build_ui(
             user_id_box = gr.Textbox(label="User ID", value=DEFAULT_USER_ID)
             session_id_box = gr.Textbox(label="Session ID", value=session_id)
             time_zone_box = gr.Textbox(label="Time zone", value=DEFAULT_TIME_ZONE)
-            apply_btn = gr.Button("Apply", variant="secondary", elem_classes=["apply-btn"])
+            # The buttons stack in one column beside the boxes instead of stretching the row.
+            with gr.Column(scale=0):
+                apply_btn = gr.Button("Apply", variant="secondary", elem_classes=["apply-btn"])
+                consolidate_btn = gr.Button("Consolidate memory", variant="secondary", elem_classes=["apply-btn"])
+                consolidate_all_btn = gr.Button(
+                    "Consolidate all users' memory", variant="secondary", elem_classes=["apply-btn"]
+                )
 
         chatbot = gr.Chatbot(height=500)
         textbox = gr.Textbox(show_label=False, placeholder="Ask the researcher...", autofocus=True)
@@ -117,6 +130,10 @@ def _build_ui(
             inputs=[user_id_box, session_id_box, time_zone_box],
             outputs=[chatbot],
         )
+        # Consolidation runs for the user in the User ID box and appends its outcome to the
+        # transcript as a system message; the second button sweeps every user.
+        consolidate_btn.click(consolidate_memory, inputs=[user_id_box, chatbot], outputs=[chatbot])
+        consolidate_all_btn.click(consolidate_all_memory, inputs=[chatbot], outputs=[chatbot])
 
         demo.load(fn=load_chatbot, outputs=[chatbot, user_id_box, session_id_box, time_zone_box, submit_btn])
 
@@ -183,6 +200,32 @@ def main() -> None:
         """Disable the submit button while the textbox is empty (or whitespace only)."""
         return gr.update(interactive=bool(message.strip()))
 
+    async def _run_consolidation(
+        process_name: str, params: dict[str, str], history: list[dict[str, str]] | None
+    ) -> list[dict[str, str]]:
+        """Run one memory consolidation process and append its outcome to the transcript."""
+        agent = await _get_agent()
+        try:
+            result = await agent.run_background_process(process_name, params)
+            summary = f"Memory consolidation: {result}"
+        except Exception as error:  # pylint: disable=broad-exception-caught
+            logger.warning("Memory consolidation failed", exc_info=True)
+            summary = f"Memory consolidation failed: {error}"
+        return [*(history or []), {"role": "system", "content": summary}]
+
+    async def consolidate_memory(user_id: str, history: list[dict[str, str]] | None) -> list[dict[str, str]]:
+        """Run memory consolidation for the user in the User ID box, appending the outcome to
+        the transcript as a system message, like the rubric grader feedback.
+        """
+        user_id = user_id.strip()
+        if not user_id:
+            return [*(history or []), {"role": "system", "content": "Memory consolidation skipped: no user id."}]
+        return await _run_consolidation(BACKGROUND_PROCESS_MEMORY_CONSOLIDATION, {"user_id": user_id}, history)
+
+    async def consolidate_all_memory(history: list[dict[str, str]] | None) -> list[dict[str, str]]:
+        """Run the all-users memory consolidation sweep, appending the outcome to the transcript."""
+        return await _run_consolidation(BACKGROUND_PROCESS_MEMORY_CONSOLIDATION_ALL_USERS, {}, history)
+
     async def respond(message: str) -> tuple[list[dict[str, str]], str, dict[str, Any]]:
         """Run one turn of the conversation; the checkpointer supplies the prior messages.
 
@@ -204,7 +247,15 @@ def main() -> None:
             return items, "", gr.update(interactive=False)
         return _to_chat_items(result["messages"]), "", gr.update(interactive=False)
 
-    demo = _build_ui(session_id, respond, update_submit_button, apply_context, load_chatbot)
+    demo = _build_ui(
+        session_id,
+        respond,
+        update_submit_button,
+        apply_context,
+        consolidate_memory,
+        consolidate_all_memory,
+        load_chatbot,
+    )
 
     # Release the agent when the process is interrupted; blocking launch() only returns
     # on shutdown, and there is no in-app hook to close from, so clean up on the signal.

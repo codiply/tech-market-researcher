@@ -57,8 +57,9 @@ supervisor:
       db_user: agent
       db_password_env_var_name: AGENT_DB_PASSWORD
       schema_name: checkpoints
-  # Persistent memory that survives sessions. memory.store and memory.episodic_recall require
-  # the postgres checkpointer; memory.files does not. Each sub-feature is switchable on its own.
+  # Persistent memory that survives sessions. memory.store, memory.episodic_recall and
+  # memory.consolidation require the postgres checkpointer; memory.files does not. Each
+  # sub-feature is switchable on its own.
   memory:
     # Semantic memory: the agent's notes about the user (preferences, companies covered) and
     # about itself (learned heuristics). The agent reads them at session start and updates
@@ -82,6 +83,16 @@ supervisor:
       max_threads_scanned: 50
       # Upper bound on past conversations returned to the agent.
       max_results: 5
+    consolidation:
+      enabled: true
+      # Upper bound on the user's most recent conversations considered per run.
+      max_conversations: 10
+      # Model the merge runs on; pinned to the supervisor's model. Mixins that switch the
+      # supervisor's model pin the same model here.
+      model:
+        provider: mlflow_gateway
+        name: omlx.Qwen4-35B-A3B-oQ4h-mtp
+        max_input_tokens: 225280
   code_interpreter:
     enabled: true
     # Per-eval QuickJS VM deadline in seconds; null disables it.

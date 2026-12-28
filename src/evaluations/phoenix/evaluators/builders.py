@@ -56,9 +56,11 @@ from evaluations.phoenix.evaluators.extractors import (
     conversation_before_last_user,
     example_transcript,
     expected_facts,
+    expected_memory,
     expected_response,
     expected_tool_calls,
     guidelines,
+    memory_document,
     source_documents,
     user_message,
 )
@@ -68,6 +70,7 @@ from evaluations.phoenix.evaluators.prompts import (
     CONVERSATION_EXPECTED_FACTS_PROMPT,
     CORRECTNESS_PROMPT,
     EXPECTED_FACTS_PROMPT,
+    EXPECTED_MEMORY_PROMPT,
     GUIDELINES_PROMPT,
     HALLUCINATION_PROMPT,
 )
@@ -164,6 +167,31 @@ def _build_expected_facts_evaluators(config: PhoenixEvaluationConfig) -> list[Cl
             evaluator,
             {"input": user_message, "expected_facts": expected_facts},
             all_applicable(any_expected_field("expected_facts"), is_scripted_record()),
+        )
+    ]
+
+
+def _build_expected_memory_evaluators(config: PhoenixEvaluationConfig) -> list[ClientEvaluator]:
+    """Build the custom `expected_memory` evaluator(s), if enabled.
+
+    Judges the user's memory document — attached to the task output by the harness after the
+    example's after-conversation background processes have run — against the example's expected
+    memory.
+    """
+    if not config.evaluators.expected_memory.enabled:
+        return []
+    evaluator = custom_evaluator(
+        config,
+        "expected_memory",
+        EXPECTED_MEMORY_PROMPT,
+        {"satisfied": 1.0, "not_satisfied": 0.0},
+        config.evaluators.expected_memory,
+    )
+    return [
+        bind_evaluator(
+            evaluator,
+            {"memory": memory_document, "expected_memory": expected_memory},
+            all_applicable(any_expected_field("expected_memory"), is_scripted_record()),
         )
     ]
 
@@ -416,6 +444,7 @@ class EvaluatorType(str, Enum):
     CONCISENESS = "conciseness"
     CORRECTNESS = "correctness"
     EXPECTED_FACTS = "expected_facts"
+    EXPECTED_MEMORY = "expected_memory"
     EXACT_MATCH = "exact_match"
     FAITHFULNESS = "faithfulness"
     GUIDELINES = "guidelines"
@@ -439,6 +468,7 @@ _EVALUATOR_BUILDERS: dict[EvaluatorType, EvaluatorBuilder] = {
     EvaluatorType.CONCISENESS: _build_conciseness_evaluators,
     EvaluatorType.CORRECTNESS: _build_correctness_evaluators,
     EvaluatorType.EXPECTED_FACTS: _build_expected_facts_evaluators,
+    EvaluatorType.EXPECTED_MEMORY: _build_expected_memory_evaluators,
     EvaluatorType.EXACT_MATCH: _build_exact_match_evaluators,
     EvaluatorType.FAITHFULNESS: _build_faithfulness_evaluators,
     EvaluatorType.GUIDELINES: _build_guidelines_evaluators,

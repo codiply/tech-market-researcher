@@ -108,6 +108,7 @@ class ScorersConfig(BasePydanticModel):
     ensembles: list[EnsembleScorerConfig] = []
     equivalence: ScorerWithInferenceParamsConfig
     expectations_guidelines: RecordScorerConfig
+    expected_memory: RecordScorerConfig = RecordScorerConfig()
     fluency: RecordScorerConfig
     guidelines: GuidelinesScorerConfig
     pii_detection: RecordScorerConfig = RecordScorerConfig()

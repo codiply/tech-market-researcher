@@ -67,6 +67,31 @@ class PreviousConversation(BasePydanticModel):
         return self
 
 
+class BackgroundProcessTrigger(BasePydanticModel):
+    """One agent background process a record runs around its evaluated conversation.
+
+    The record opts into the process explicitly; a record that does not declare one never runs
+    it. The process name matches one of the agent's background-process names. The eval harness
+    always waits for a declared process to finish before the next step.
+    """
+
+    name: str
+
+
+class BackgroundProcessHooks(BasePydanticModel):
+    """The background processes a record runs around its evaluated conversation.
+
+    ``before_conversation`` runs after the record's previous-conversation setup and before the
+    evaluated conversation, so the conversation starts with the processes' effects (e.g. the
+    consolidated memory). ``after_conversation`` runs after the evaluated conversation, so its
+    effects (e.g. the memory the conversation left behind) can be judged afterwards. Both are
+    empty by default: a record runs only the processes it declares.
+    """
+
+    before_conversation: list[BackgroundProcessTrigger] = []
+    after_conversation: list[BackgroundProcessTrigger] = []
+
+
 class DatasetRecord(BasePydanticModel):
     """One record in a dataset YAML file."""
 
@@ -76,6 +101,10 @@ class DatasetRecord(BasePydanticModel):
     expected_response: object | None = None
     expected_facts: list[str] | None = None
     expected_tool_calls: list[ExpectedToolCall] | None = None
+    # Natural-language expectations about the user's memory document, judged against it after the
+    # conversation (and its after-conversation background processes) by the expected_memory
+    # scorer/evaluator. Not an assertion on the conversation itself.
+    expected_memory: list[str] | None = None
     guidelines: list[str] = []
     tags: dict[str, str] = {}
     source_documents: list[str] = []
@@ -86,9 +115,22 @@ class DatasetRecord(BasePydanticModel):
     # Conversations replayed for the record's user before the evaluated conversation, so the
     # agent has real past threads (and memory) to recall. A fixture, not a simulated turn.
     previous_conversations: list[PreviousConversation] = []
+    # The agent background processes to run around the evaluated conversation, per hook phase.
+    background_processes: BackgroundProcessHooks = Field(default_factory=BackgroundProcessHooks)
 
     @model_validator(mode="after")
     def _validate_max_turns(self) -> "DatasetRecord":
         if self.max_turns is not None and not isinstance(self.input, GoalInput):
             raise ValueError("max_turns is only allowed on goal-based records.")
+        return self
+
+    @model_validator(mode="after")
+    def _validate_no_user_id_in_context(self) -> "DatasetRecord":
+        if "user_id" in self.input.context:
+            msg = (
+                "The input context must not set user_id: every record runs as its own eval user "
+                "(derived from its unique id and the run id), so a record-pinned user would let "
+                "two records share one user and contaminate each other's memory."
+            )
+            raise ValueError(msg)
         return self
