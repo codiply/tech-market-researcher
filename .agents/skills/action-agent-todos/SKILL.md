@@ -33,13 +33,14 @@ description: "Find and action AGENT_TODO: markers in the codebase, treating each
 3. Action the instruction: it is a directive from the human to you, so follow it exactly as written (refactor, fix, rename, whatever the marker asks for). Keep the change consistent with the surrounding code and project conventions (see AGENTS.md).
 4. After actioning a marker, remove its `AGENT_TODO:` comment. Remove only the marker comment — keep any other comments on the same line/block that are not part of the marker.
    - Exception: if the marker is just a question to you (no change is requested), answer the question in your reply and leave the `AGENT_TODO:` marker in place. Additionally, insert the answer in the code exactly after the question on the same line, wrapped in `<agent>` `</agent>` tags (e.g. `# AGENT_TODO: <question> <agent><answer></agent>`). The user will remove both the answer and the marker themselves once they have seen the reply.
+   - If the user replies to a question marker with an action (a follow-up instruction appended on the same line, after the question or the `<agent>` answer), the marker is no longer just a question. Treat the reply as the operative directive: action it, then remove the whole marker — the question, the `<agent>` answer and the user's appended reply included. The "leave it for the user to remove" rule applies only to question markers the user has not replied to.
 5. Report what each marker asked for and what you did about it (including answers to question markers), one by one.
 
 ## Rules
 
 - Only action markers the user explicitly asked you to by invoking this skill; do not act on AGENT_TODOs during unrelated work.
 - If a marker's instruction is ambiguous or conflicts with project conventions, ask the user before acting; do not remove the marker until the question is resolved.
-- Only remove a marker after actioning it, or when the user explicitly says to remove it. Never remove a marker that is just a question — answer it (in your reply and inline in `<agent>` tags after the question on the same line) and leave removal to the user.
+- Only remove a marker after actioning it, or when the user explicitly says to remove it. Never remove a question marker the user has not replied to — answer it (in your reply and inline in `<agent>` tags after the question on the same line) and leave removal to the user. When the user replies to the question with an action, that reply is the operative directive: action it, then remove the marker (question, `<agent>` answer and the reply included).
 - The exclusion `-g '!.agents/skills/action-agent-todos'` only applies when the
   skill lives inside the scanned repo. For a globally installed skill (e.g.
   `~/.agents/skills/`) it is a no-op; rely on the instruction-vs-example check

@@ -34,7 +34,7 @@ Add log statements to new functionality so agent runs can be diagnosed from the 
 
 Do not write new tests unless explicitly instructed to. Modifying or extending existing tests is allowed, but only by following an already established test pattern. Do not introduce new types of tests.
 
-The evals double as the project's end-to-end tests.
+The evals double as the project's end-to-end tests. New functionality should come with new benchmark eval records that exercise it.
 
 ## Git
 
