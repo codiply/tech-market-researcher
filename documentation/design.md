@@ -91,6 +91,8 @@ flowchart LR
     main -->|search tool| searxng
     main -->|search tool - alternative| tavily
     main -->|fetch_page tool| web
+    main -->|browser tools (Playwright)| web
+    main -->|verify_source tool| web
     main -->|web page index tools| chroma
     main -->|web page index tools, when run from the evals| chroma_evals
     main -->|embeddings, not via gateway| macbook
@@ -101,6 +103,13 @@ flowchart LR
 
 - **Search** — the agent's search tool uses either the local [SearXNG](https://docs.searxng.org/) metasearch backend (which fans out to many public search engines) or the [Tavily](https://tavily.com) API, one or the other.
   - It returns result titles, URLs and snippets only; a separate `fetch_page` tool fetches the content of individual pages (as markdown) when the agent needs it.
+- **Browser** — a [Playwright](https://playwright.dev/)-backed headless Chromium browser (`browser_visit`, `browser_act`, `browser_screenshot`) lets the agent read JavaScript-heavy pages that `fetch_page` cannot render, drive login forms and pagination, and capture full-page screenshots as multimodal evidence.
+  - Screenshots are uploaded to the agent's filesystem backend and cited in reports by path, so a finding can point at the visual evidence behind it (a chart or table on a JS-heavy page).
+  - The browser keeps one context per conversation thread, so cookies and logins never mix across conversations and a page opened by `browser_visit` stays alive for `browser_act` interactions. Contexts are evicted when idle past `browser.idle_timeout_seconds` or beyond `browser.max_sessions` (least recently used first), and the browser is released when the agent shuts down.
+  - The Playwright Chromium binary must be installed on the host the agent runs on (`playwright install chromium`, plus the system libraries via `playwright install-deps`); when it is missing, the agent fails at startup.
+- **Source verification** — the `verify_source` tool opens a cited source (falling back to the browser for JavaScript-heavy pages) and has a judge model decide whether the source supports a claim, returning a verdict (`supported`, `partially_supported`, `unsupported`, `unreachable` or `error`) with the evidence excerpt.
+  - Verdicts land in the agent's transcript, so the runtime rubric grader and the evaluation judges see which claims were checked against which sources; when the rubric gate is enabled, the grader is offered the same tool so it can verify cited sources at grading time, within the same per-response research budget as the agent's own research.
+  - `browser_visit` and `verify_source` open a site, so they count against the rubric gate's distinct-sites research budget alongside `fetch_page`; browser page content also joins the consolidated RETRIEVER span the retrieval scorers judge against.
 - **Web page index** — the agent indexes web pages in the Chroma vector store and queries them with similarity search; documents are embedded by the configured embeddings model, called directly by the agent (the AI Gateway does not proxy embeddings): the OMLX embeddings endpoint by default, or AWS Bedrock (a `bedrock_aws_credentials` provider).
 - **Code interpreter** — an in-process JavaScript REPL ([QuickJS](https://quickjs.readthedocs.io/) via the [langchain-quickjs](https://pypi.org/project/langchain-quickjs/) middleware) exposes an `eval` tool for computation and data processing without a shell. By default (`mode: thread`) each conversation gets its own REPL slot, so script state persists across turns within a conversation but does not leak between conversations; `supervisor.code_interpreter.mode` can shorten the state lifetime to one full agent reply or to a single `eval` call.
   - By default the REPL has no access to the agent's filesystem backend. `supervisor.code_interpreter.backend_access` connects the REPL to the backend through its `fs` bridge (read/write/list/stat/delete); enabling it is a config validation error unless the sandbox (Kubernetes) agent backend is selected.
@@ -327,6 +336,10 @@ Applicability criterion per scorer (MLflow built-in names):
 | `tool_call_correctness` | Always applicable. |
 | `tool_call_efficiency` | Always applicable. |
 
+MLflow's record-level built-in scorers judge the agent's final text reply — the harness's per-record output is the text conversation — so they cannot see which tools the agent called or what it retrieved. Tool use and retrieval are judged by the trace-reading scorers instead: `tool_call_correctness` and `tool_call_efficiency` read the run's tool spans, and the `retrieval_*` scorers judge the consolidated RETRIEVER span. A record that mandates a specific tool path is therefore verified by those scorers, not by the built-in reply scorers.
+
+`retrieval_relevance` scores every retrieved chunk against the final question, so a multi-step run that retrieves an intermediate page it never ends up citing — for example, visiting a page and then clicking through to the next — scores that chunk irrelevant and the mean drops below 1.0. This is the per-chunk relevance semantics working as designed, not a retrieval defect.
+
 ### Evaluator applicability (Phoenix)
 
 - The same problem exists on the Phoenix platform: an evaluator is not always meaningful for every record.
@@ -388,7 +401,7 @@ Eight evaluators use custom judge prompts rather than Phoenix's built-ins:
 - `hallucination`: the built-in treats the example transcript as the assistant's whole grounding, so it scores the new information a research agent is expected to find as hallucinated.
 - `session_expected_facts`, `session_guidelines`, `conversational_safety`, `knowledge_retention`, `user_frustration`: Phoenix ships no session-level built-ins (`conversation_completeness` reuses the built-in completeness judge), so these mirror the MLflow built-in session scorer prompts and the record-level conversation evaluator prompts, adapted to judge the whole simulated transcript.
 
-The `hallucination` custom prompt grades against the record's source documents and the agent's actual tool calls instead, with the tool results unavailable to the judge: a specific claim a listed tool call could plausibly have produced is grounded.
+The `hallucination` custom prompt grades against the record's source documents, the agent's actual tool calls and the agent's source-verification results instead, with the tool results unavailable to the judge: a specific claim a listed tool call could plausibly have produced, or that verification marked supported by its cited source, is grounded; a claim verification marked unsupported (or unreachable) that the response still presents as established is hallucinated evidence.
 
 Phoenix records a raised evaluator exception as an evaluation error, but an evaluation that keeps timing out past its retries is dropped without any record. The runner therefore re-derives, from each record's applicability, which evaluations were supposed to be logged, and logs an error listing anything missing. Task runs whose task failed are reported in a separate log line with their count, since the failure is already recorded on the run itself.
 

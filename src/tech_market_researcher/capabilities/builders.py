@@ -1,5 +1,6 @@
 """Builders that turn the capabilities config into agent tools and middlewares."""
 
+import functools
 import json
 import logging
 from collections.abc import Callable, Sequence
@@ -18,6 +19,11 @@ from langchain_quickjs import CodeInterpreterMiddleware
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from pydantic import ConfigDict, model_validator
 
+from tech_market_researcher.capabilities.browser import (
+    BrowserSessionPool,
+    get_browser_tools,
+    render_url_with_browser,
+)
 from tech_market_researcher.capabilities.clock import current_datetime
 from tech_market_researcher.capabilities.indexing import (
     DocumentMetadataMapper,
@@ -36,6 +42,7 @@ from tech_market_researcher.capabilities.retrieval_trace import (
 )
 from tech_market_researcher.capabilities.runtime_context import runtime_context_debugger
 from tech_market_researcher.capabilities.search import get_search_tool
+from tech_market_researcher.capabilities.verification import VERIFY_SOURCE_TOOL_NAME, get_verify_source_tool
 from tech_market_researcher.capabilities.webpage import get_fetch_page_tool
 from tech_market_researcher.core.collection_utils import find_duplicates
 from tech_market_researcher.core.common import BasePydanticModel
@@ -244,7 +251,16 @@ def build_middleware_list(config: ApplicationConfig, capability_toolset: Capabil
         if middleware := _build_research_budget_middleware(supervisor.rubric):
             middleware_list.append(middleware)
             research_budget = middleware
-        middleware_list.append(_build_rubric_middleware(supervisor.rubric, config))
+        # When source verification is on, the grader may open cited sources itself to check the
+        # grounding criteria at grading time; the shared research-budget variant keeps its
+        # verification within the same per-response site budget as the agent's own research.
+        grader_tools = _grader_verification_tools(capability_toolset)
+        grader_middleware = [research_budget.as_subagent_middleware()] if research_budget else None
+        middleware_list.append(
+            _build_rubric_middleware(
+                supervisor.rubric, config, grader_tools=grader_tools, grader_middleware=grader_middleware
+            )
+        )
         rubric = _build_rubric_text(supervisor.rubric)
     return MiddlewareContainer(
         middleware_list=middleware_list,
@@ -274,10 +290,10 @@ def build_agent_middlewares(
 def _build_research_budget_middleware(rubric: RubricConfig) -> ResearchBudgetMiddleware | None:
     """Build the research budget middleware, or None when no budget cap is set.
 
-    The budget bounds the web_search calls and the distinct sites fetched while working on one
-    response, so rubric-graded hard questions cannot run unbounded research. The same budget is
-    enforced inside subagents through their middleware variants, so delegating research to a
-    subagent does not bypass it.
+    The budget bounds the web_search calls and the distinct sites opened while working on one
+    response (fetch_page, browser_visit and verify_source all open a site), so rubric-graded
+    hard questions cannot run unbounded research. The same budget is enforced inside subagents
+    through their middleware variants, so delegating research to a subagent does not bypass it.
     """
     if rubric.max_searches is None and rubric.max_sites is None:
         return None
@@ -289,25 +305,46 @@ def _build_research_budget_middleware(rubric: RubricConfig) -> ResearchBudgetMid
     return ResearchBudgetMiddleware(max_searches=rubric.max_searches, max_sites=rubric.max_sites)
 
 
-def _build_rubric_middleware(rubric: RubricConfig, config: ApplicationConfig) -> AgentMiddleware[Any, Any, Any]:
+def _grader_verification_tools(capability_toolset: CapabilityToolset) -> list[BaseTool] | None:
+    """The verification tools the rubric grader may call to check cited sources, if any are enabled."""
+    tools = [
+        tool
+        for capability in capability_toolset.tools
+        if capability.enabled
+        for tool in capability.tools
+        if tool.name == VERIFY_SOURCE_TOOL_NAME
+    ]
+    return tools or None
+
+
+def _build_rubric_middleware(
+    rubric: RubricConfig,
+    config: ApplicationConfig,
+    grader_tools: Sequence[BaseTool] | None = None,
+    grader_middleware: Sequence[AgentMiddleware[Any, Any, Any]] | None = None,
+) -> AgentMiddleware[Any, Any, Any]:
     """Build the rubric middleware.
 
     The grader judges the agent's response against the configured criteria at runtime; failing
     criteria are fed back to the agent, which revises until the grader is satisfied or the
-    iteration cap is reached.
+    iteration cap is reached. `grader_tools` are offered to the grader itself (so it can verify
+    cited sources against the live web), bounded by `grader_middleware` when given.
     """
     grader_model_config = rubric.model or config.supervisor.model
     grader_model_connection = config.get_model_connection_details(grader_model_config)
     grader_model = build_chat_model(grader_model_connection)
     logger.info(
-        "adding the rubric middleware, grader model: %s, max_iterations: %s, criteria count: %s",
+        "adding the rubric middleware, grader model: %s, max_iterations: %s, criteria count: %s, grader tools: %s",
         grader_model_connection.qualified_model_name,
         rubric.max_iterations,
         len(rubric.criteria),
+        [tool.name for tool in grader_tools or ()] or "none",
     )
     return RubricMiddleware(
         model=grader_model,
         max_iterations=rubric.max_iterations,
+        tools=grader_tools,
+        grader_middleware=grader_middleware,
         on_evaluation=_log_rubric_evaluation,
     )
 
@@ -492,12 +529,34 @@ async def _build_webpage_index_tools(config: ApplicationConfig, indexer: Webpage
     )
 
 
-async def build_tool_list(config: ApplicationConfig) -> CapabilityToolset:
-    """Build the capability tools from the capabilities config, one entry per enabled capability."""
+async def build_tool_list(
+    config: ApplicationConfig,
+    backend: BackendProtocol,
+) -> tuple[CapabilityToolset, BrowserSessionPool | None]:
+    """Build the capability tools from the capabilities config, one entry per enabled capability.
+
+    Returns the toolset alongside the browser session pool (None when the browser capability is
+    off), so the agent can release the pool's browser on shutdown.
+    """
     capabilities = config.supervisor.capabilities
+    browser_tools: list[BaseTool] = []
+    browser_pool: BrowserSessionPool | None = None
+    if capabilities.browser.enabled:
+        browser_tools, browser_pool = get_browser_tools(capabilities.browser, backend)
+        # Fail the build when the browser binary or its libraries are missing, rather than at
+        # the first browser tool call.
+        await browser_pool.preflight()
+    verification_tools: list[BaseTool] = []
+    if capabilities.source_verification.enabled:
+        judge_model_config = capabilities.source_verification.model or config.supervisor.model
+        judge_model = build_chat_model(config.get_model_connection_details(judge_model_config))
+        render_with_browser = functools.partial(render_url_with_browser, browser_pool) if browser_pool else None
+        verification_tools = [get_verify_source_tool(judge_model, render_with_browser)]
     capability_tools = [
         CapabilityTools(config=capabilities.search, tools=[get_search_tool(capabilities.search)]),
         CapabilityTools(config=capabilities.fetch_page, tools=[get_fetch_page_tool()]),
+        CapabilityTools(config=capabilities.browser, tools=browser_tools),
+        CapabilityTools(config=capabilities.source_verification, tools=verification_tools),
         CapabilityTools(config=capabilities.runtime_context_debugger, tools=[runtime_context_debugger]),
         CapabilityTools(config=capabilities.current_datetime, tools=[current_datetime]),
     ]
@@ -508,24 +567,37 @@ async def build_tool_list(config: ApplicationConfig) -> CapabilityToolset:
                 tools=await _build_webpage_index_tools(config, capabilities.webpage_indexer),
             )
         )
-    return CapabilityToolset(tools=[capability for capability in capability_tools if capability.enabled])
+    return CapabilityToolset(tools=[capability for capability in capability_tools if capability.enabled]), browser_pool
+
+
+class BuildAgentToolsResponse(BasePydanticModel):
+    """The agent's tools as one structured result: the capability toolset, the full tools list,
+    and the browser session pool the agent owns (None when the browser capability is off)."""
+
+    # BrowserSessionPool is not a pydantic-compatible type, so skip schema generation for it.
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    toolset: CapabilityToolset
+    tools: list[BaseTool]
+    browser_pool: BrowserSessionPool | None = None
 
 
 async def build_agent_tools(
     config: ApplicationConfig,
     checkpointer: BaseCheckpointSaver[Any],
     model: BaseChatModel,
-) -> tuple[CapabilityToolset, list[BaseTool]]:
-    """Build the capability toolset and the agent's full tools list.
+    backend: BackendProtocol,
+) -> BuildAgentToolsResponse:
+    """Build the capability toolset, the agent's full tools list and the browser session pool.
 
     The tools list is the capability tools plus the episodic recall tool when enabled. The
     toolset comes back alongside it because the middleware and subagent builders resolve
     capability tool names against it; the episodic recall tool stays outside the toolset
     (it is memory, not a capability, and it needs the checkpointer and the ranking model).
     """
-    capability_toolset = await build_tool_list(config)
+    capability_toolset, browser_pool = await build_tool_list(config, backend)
     tools = capability_toolset.flattened_tools()
     episodic_recall = config.supervisor.memory.episodic_recall
     if episodic_recall.enabled:
         tools.append(build_search_past_conversations_tool(checkpointer, model, episodic_recall))
-    return capability_toolset, tools
+    return BuildAgentToolsResponse(toolset=capability_toolset, tools=tools, browser_pool=browser_pool)

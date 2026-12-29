@@ -22,6 +22,7 @@ import mlflow
 from langchain.agents.middleware.types import AgentMiddleware
 from langchain_core.tools import BaseTool, StructuredTool
 
+from tech_market_researcher.capabilities.browser import BROWSER_ACT_TOOL_NAME, BROWSER_VISIT_TOOL_NAME
 from tech_market_researcher.capabilities.indexing import INDEXING_TOOL_NAME_QUERY_SUFFIX
 from tech_market_researcher.capabilities.search import SEARCH_TOOL_NAME
 from tech_market_researcher.capabilities.webpage import FETCH_PAGE_TOOL_NAME
@@ -35,13 +36,13 @@ MAX_SOURCE_CHARS = 40_000
 _CAPTURE_MARKER = "_retrieval_capture_wrapped"
 
 
+# Browser visits and interactions both return rendered page content.
+_RETRIEVAL_TOOL_NAMES = (SEARCH_TOOL_NAME, FETCH_PAGE_TOOL_NAME, BROWSER_VISIT_TOOL_NAME, BROWSER_ACT_TOOL_NAME)
+
+
 def _is_retrieval_tool(tool_name: str) -> bool:
     """Whether the tool contributes retrieval content to the aggregate span."""
-    return (
-        tool_name == SEARCH_TOOL_NAME
-        or tool_name == FETCH_PAGE_TOOL_NAME
-        or tool_name.endswith(INDEXING_TOOL_NAME_QUERY_SUFFIX)
-    )
+    return tool_name in _RETRIEVAL_TOOL_NAMES or tool_name.endswith(INDEXING_TOOL_NAME_QUERY_SUFFIX)
 
 
 class RetrievalAccumulator:

@@ -35,3 +35,7 @@ class MemoryError(BaseTechMarketResearcherError):  # pylint: disable=redefined-b
 
 class BackgroundProcessError(BaseTechMarketResearcherError):
     """Raised when a background process cannot be run, or fails."""
+
+
+class BrowserUnavailableError(BaseTechMarketResearcherError):
+    """Raised when the browser capability cannot start, e.g. its Chromium binary or system libraries are missing."""

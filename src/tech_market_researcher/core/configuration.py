@@ -183,6 +183,37 @@ class FetchPageConfig(ToolCapabilityConfig):
     """Fetch-page tool settings. Omit the section (or set enabled: false) to disable."""
 
 
+class BrowserConfig(ToolCapabilityConfig):
+    """Browser tool settings (Playwright-backed). Omit the section (or set enabled: false) to disable.
+
+    The browser keeps one page per conversation thread, so JS-heavy pages can be read, login
+    flows driven, and screenshots captured as multimodal evidence in reports.
+    """
+
+    headless: bool = True
+    # Per-navigation deadline in seconds for page loads and wait states.
+    navigation_timeout_seconds: float = Field(default=30.0, gt=0)
+    # Close a thread's browser session after it has been idle for this many seconds.
+    idle_timeout_seconds: float = Field(default=600.0, gt=0)
+    # Maximum number of thread browser sessions kept alive at once; the least recently used
+    # session is closed when the cap is exceeded.
+    max_sessions: int = Field(default=8, ge=1)
+    # Backend directory screenshots are uploaded to, so reports can cite them as evidence.
+    screenshot_dir: str = "browser_evidence"
+
+
+class SourceVerificationConfig(ToolCapabilityConfig):
+    """Source-verification tool settings. Omit the section (or set enabled: false) to disable.
+
+    The verify_source tool opens a cited source and has a judge model decide whether the source
+    supports a claim. When the rubric gate is enabled, the same tool is offered to the rubric
+    grader, so cited sources can be verified at grading time as well.
+    """
+
+    # Model the verification judge runs on. Omit to inherit the supervisor's model.
+    model: ModelConfig | None = None
+
+
 class TodoListConfig(ToolCapabilityConfig):
     """Todo-list middleware settings. Exposes a `write_todos` tool to the agent."""
 
@@ -363,7 +394,9 @@ class CapabilitiesConfig(BasePydanticModel):
     runtime_context_debugger: RuntimeContextDebuggerConfig = Field(default_factory=RuntimeContextDebuggerConfig)
     current_datetime: CurrentDateTimeConfig = Field(default_factory=CurrentDateTimeConfig)
     fetch_page: FetchPageConfig = Field(default_factory=FetchPageConfig)
+    browser: BrowserConfig = Field(default_factory=BrowserConfig)
     search: SearchToolConfig = Field(default_factory=SearchToolConfig)
+    source_verification: SourceVerificationConfig = Field(default_factory=SourceVerificationConfig)
     todo_list: TodoListConfig = Field(default_factory=TodoListConfig)
     webpage_indexer: WebpageIndexerConfig = Field(default_factory=WebpageIndexerConfig)
 
@@ -572,8 +605,8 @@ class RubricConfig(BasePydanticModel):
     # without a satisfied verdict.
     max_iterations: int = Field(default=3, ge=1)
     # Research budget per response: hard questions graded by the rubric tend to trigger long
-    # research runs, so these caps bound the web_search calls and the distinct sites fetched
-    # with fetch_page. Null means unlimited.
+    # research runs, so these caps bound the web_search calls and the distinct sites opened by
+    # fetch_page, browser_visit and verify_source. Null means unlimited.
     max_searches: int | None = Field(default=None, ge=1)
     max_sites: int | None = Field(default=None, ge=1)
     # Model the grader runs on. Omit to inherit the supervisor's model.

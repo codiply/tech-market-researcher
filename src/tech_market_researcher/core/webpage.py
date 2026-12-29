@@ -40,6 +40,20 @@ def _extract_plain_text(html: str) -> str:
     return "\n".join(line for line in lines if line)
 
 
+def html_to_markdown(html: str) -> str:
+    """Convert an HTML document to markdown.
+
+    Falls back to plain text extraction if the markup is too deeply nested for the recursive
+    markdown conversion, so the page's full content is still returned.
+    """
+    try:
+        with _html_parser_warnings_suppressed():
+            return markdownify(html)
+    except RecursionError:
+        logger.warning("Webpage HTML too deeply nested for markdown conversion; falling back to plain text")
+        return _extract_plain_text(html)
+
+
 def fetch_as_markdown(url: str, timeout: float = 10.0) -> str:
     """Fetch a webpage and convert its HTML to markdown.
 
@@ -52,13 +66,7 @@ def fetch_as_markdown(url: str, timeout: float = 10.0) -> str:
         response = httpx.get(url, headers=headers, timeout=timeout, follow_redirects=True)
         response.raise_for_status()
         logger.info("Webpage fetched successfully")
-        html = response.text
-        try:
-            with _html_parser_warnings_suppressed():
-                return markdownify(html)
-        except RecursionError:
-            logger.warning("Webpage HTML too deeply nested for markdown conversion; falling back to plain text")
-            return _extract_plain_text(html)
+        return html_to_markdown(response.text)
     except (httpx.InvalidURL, httpx.HTTPError) as e:
         logger.warning("Webpage fetch failed: %s", e)
         return f"Error fetching {url}: {e!s}"

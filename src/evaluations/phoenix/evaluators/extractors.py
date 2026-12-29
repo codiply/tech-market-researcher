@@ -14,6 +14,7 @@ from evaluations.common.conversation import (
 )
 from evaluations.common.fields import get_field, get_field_list
 from evaluations.common.prompts import bullets
+from tech_market_researcher.capabilities.verification import VERIFY_SOURCE_TOOL_NAME
 
 # The dataset example fields the evaluators and the harness read from, kept in sync with
 # to_phoenix_example in bootstrapping/datasets/phoenix.py (which uploads the full record as the
@@ -67,6 +68,45 @@ def conversation(
 def source_documents(metadata: Mapping[str, Any] | None = None) -> str:
     """Join the example's source documents (retrieved/search content) for grounding evaluators."""
     return "\n\n".join(str(document) for document in get_field_list(metadata, "source_documents"))
+
+
+def verification_results(task_output: Any = "") -> str:
+    """Render the agent's verify_source calls paired with their results as plain text.
+
+    Each verification call is paired with the result returned for it (both lists keep call
+    order), so the judges see which claims the agent checked against which sources and what
+    verdict the check reached. Empty when the agent verified nothing.
+    """
+    calls = [call for call in output_tool_calls(task_output) if call.get("name") == VERIFY_SOURCE_TOOL_NAME]
+    if not calls:
+        return ""
+    results = [result for result in output_tool_results(task_output) if result.get("name") == VERIFY_SOURCE_TOOL_NAME]
+    entries = []
+    for index, call in enumerate(calls):
+        arguments = call.get("arguments") or {}
+        result_text = results[index]["result"] if index < len(results) else "(no result returned)"
+        entries.append(
+            f"- claim: {arguments.get('claim', '')}\n"
+            f"  source: {arguments.get('url', '')}\n"
+            f"  result: {result_text}"
+        )
+    return "\n".join(entries)
+
+
+def faithfulness_context(metadata: Mapping[str, Any] | None = None, task_output: Any = "") -> str:
+    """The record's source documents followed by the agent's source-verification results.
+
+    The verification results carry the verdicts and evidence excerpts the agent gathered while
+    checking its claims against the cited sources, giving the faithfulness judge the live source
+    content on top of the record's documents. Identical to `source_documents` when the agent
+    verified nothing.
+    """
+    documents = source_documents(metadata)
+    verification = verification_results(task_output)
+    if not verification:
+        return documents
+    section = f"<source_verification_results>\n{verification}\n</source_verification_results>"
+    return f"{documents}\n\n{section}" if documents else section
 
 
 def guidelines(metadata: Mapping[str, Any] | None = None) -> str:

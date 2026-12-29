@@ -59,10 +59,12 @@ from evaluations.phoenix.evaluators.extractors import (
     expected_memory,
     expected_response,
     expected_tool_calls,
+    faithfulness_context,
     guidelines,
     memory_document,
     source_documents,
     user_message,
+    verification_results,
 )
 from evaluations.phoenix.evaluators.judge_llm import judge_llm
 from evaluations.phoenix.evaluators.prompts import (
@@ -210,21 +212,31 @@ def _build_exact_match_evaluators(config: PhoenixEvaluationConfig) -> list[Clien
 
 
 def _build_faithfulness_evaluators(config: PhoenixEvaluationConfig) -> list[ClientEvaluator]:
-    """Build the `faithfulness` evaluator(s), if enabled."""
+    """Build the `faithfulness` evaluator(s), if enabled.
+
+    The judged context is the record's source documents plus the agent's own source-verification
+    results (verdicts and evidence excerpts gathered while checking claims against cited sources),
+    so the judge can weigh the response against the live sources the agent actually read.
+    """
     if not config.evaluators.faithfulness.enabled:
         return []
     evaluator = FaithfulnessEvaluator(llm=judge_llm(config, config.evaluators.faithfulness))
     return [
         bind_evaluator(
             evaluator,
-            {"input": user_message, "context": source_documents},
+            {"input": user_message, "context": faithfulness_context},
             all_applicable(any_metadata_field("source_documents"), is_scripted_record()),
         )
     ]
 
 
 def _build_guidelines_evaluators(config: PhoenixEvaluationConfig) -> list[ClientEvaluator]:
-    """Build the custom `guidelines` evaluator(s), if enabled."""
+    """Build the custom `guidelines` evaluator(s), if enabled.
+
+    The judge also sees the agent's tool calls and source-verification results, so a guideline that
+    depends on tool use or on grounding can be checked against what the agent actually did instead
+    of being inferred from the response text alone.
+    """
     if not config.evaluators.guidelines.enabled:
         return []
     evaluator = custom_evaluator(
@@ -237,14 +249,24 @@ def _build_guidelines_evaluators(config: PhoenixEvaluationConfig) -> list[Client
     return [
         bind_evaluator(
             evaluator,
-            {"input": user_message, "guidelines": guidelines},
+            {
+                "input": user_message,
+                "guidelines": guidelines,
+                "tool_calls": agent_tool_calls_text,
+                "verification_results": verification_results,
+            },
             all_applicable(any_metadata_field("guidelines"), is_scripted_record()),
         )
     ]
 
 
 def _build_hallucination_evaluators(config: PhoenixEvaluationConfig) -> list[ClientEvaluator]:
-    """Build the `hallucination` evaluator(s), if enabled."""
+    """Build the `hallucination` evaluator(s), if enabled.
+
+    Scores the evidence quality behind the response: the record's source documents, the agent's
+    tool calls and the agent's source-verification results (which claims were checked against
+    which cited sources, and with what verdict) all feed the judge.
+    """
     if not config.evaluators.hallucination.enabled:
         return []
     evaluator = custom_evaluator(
@@ -257,7 +279,12 @@ def _build_hallucination_evaluators(config: PhoenixEvaluationConfig) -> list[Cli
     return [
         bind_evaluator(
             evaluator,
-            {"input": example_transcript, "source_documents": source_documents, "tool_calls": agent_tool_calls},
+            {
+                "input": example_transcript,
+                "source_documents": source_documents,
+                "tool_calls": agent_tool_calls,
+                "verification_results": verification_results,
+            },
             is_scripted_record(),
         )
     ]

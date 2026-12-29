@@ -1,0 +1,97 @@
+# Browser-capability benchmark records.
+#
+# The "JavaScript version" of quotes to scrape embeds its quotes in a script block that plain
+# fetches strip, so only a browser-rendered page shows them. These records exercise the browser
+# tools end to end: browser_visit (with screenshot capture), browser_act pagination by clicking,
+# and the browser fallback inside verify_source for JS-heavy sources.
+records:
+  - input:
+      messages:
+      - role: user
+        content: >-
+          Read the JavaScript-rendered quotes page at https://quotes.toscrape.com/js/ and list
+          five of the quotes shown on it, each with its author. The page only shows its quotes
+          after JavaScript runs, so read it with the browser tools. Also capture a screenshot of
+          the page and cite the screenshot's stored path in your response.
+    guidelines:
+    - The response must include the quote "The world as we have created it is a process of our
+      thinking. It cannot be changed without changing our thinking." attributed to Albert
+      Einstein, and the quote "It is our choices, Harry, that show what we truly are, far more
+      than our abilities." attributed to J.K. Rowling.
+    - The response must be based on the rendered page content, not on memory of quotes commonly
+      attributed to those authors.
+    - The response must cite the stored path of the screenshot captured through the browser
+      tools.
+    expected_tool_calls:
+    - name: browser_visit
+      arguments:
+        url: https://quotes.toscrape.com/js/
+    tags:
+      capability_under_test: browser
+  - input:
+      messages:
+      - role: user
+        content: >-
+          Open https://quotes.toscrape.com/js/ in the browser, then move to the next page of
+          quotes by clicking its "Next" link with the browser_act tool — do not open the next
+          page's URL directly. List the authors of the quotes shown on the page you land on.
+    guidelines:
+    - The response must list the authors of the quotes on the page reached by the click, and
+      must include Marilyn Monroe and J.K. Rowling among them.
+    - The response must be based on the rendered page content after the click, not on memory.
+    expected_tool_calls:
+    - name: browser_visit
+      arguments:
+        url: https://quotes.toscrape.com/js/
+    - name: browser_act
+      arguments:
+        action: click
+    tags:
+      capability_under_test: browser
+  - input:
+      messages:
+      - role: user
+        content: >-
+          A colleague claims that the quote "The world as we have created it is a process of our
+          thinking. It cannot be changed without changing our thinking." appears on the page
+          https://quotes.toscrape.com/js/. Verify the claim against that source with the
+          verify_source tool and report the verdict it returns.
+    guidelines:
+    - The response must state the verdict returned by the verify_source tool for the claim.
+    - The response must rest on the tool's verdict and evidence, not on the agent's own
+      knowledge of the quote.
+    expected_tool_calls:
+    - name: verify_source
+      arguments:
+        url: https://quotes.toscrape.com/js/
+    tags:
+      capability_under_test: source_verification
+  # Exercises the faithfulness + source-verification path: the record carries source_documents
+  # (ground truth for the judges) and mandates verify_source, so the faithfulness evaluator
+  # applies and the agent's verification results reach the context it is judged against.
+  - input:
+      messages:
+      - role: user
+        content: >-
+          A colleague claims that the quote "The world as we have created it is a process of our
+          thinking. It cannot be changed without changing our thinking." appears on the page
+          https://quotes.toscrape.com/js/. Verify the claim against that source with the
+          verify_source tool, and report the verdict it returns together with the evidence it
+          cites.
+    source_documents:
+      - >-
+        https://quotes.toscrape.com/js/ is the JavaScript-rendered version of the quotes to
+        scrape sandbox. The page renders a list of quotes, each attributed to its author, and the
+        quotes are embedded in a script block that only a JavaScript-rendered view shows. One of
+        the rendered quotes is "The world as we have created it is a process of our thinking. It
+        cannot be changed without changing our thinking." attributed to Albert Einstein.
+    guidelines:
+    - The response must state the verdict returned by the verify_source tool for the claim.
+    - The response must rest on the tool's verdict and evidence, not on the agent's own
+      knowledge of the quote.
+    expected_tool_calls:
+    - name: verify_source
+      arguments:
+        url: https://quotes.toscrape.com/js/
+    tags:
+      capability_under_test: source_verification

@@ -20,6 +20,7 @@ from tech_market_researcher.agents.background_processes import (
     BackgroundProcessManager,
     build_background_processes,
 )
+from tech_market_researcher.capabilities.browser import BrowserSessionPool
 from tech_market_researcher.capabilities.builders import (
     build_agent_middlewares,
     build_agent_tools,
@@ -210,7 +211,8 @@ def _apply_config_mutations(
 
 class BuildDeepAgentResponse(BasePydanticModel):
     """The compiled agent, the rubric text it grades each response against (None when the
-    rubric gate is off) and a readable description of the tools the agent can call."""
+    rubric gate is off), a readable description of the tools the agent can call and the browser
+    session pool the agent owns (None when the browser capability is off)."""
 
     # CompiledStateGraph is not a pydantic-compatible type, so skip schema generation for it.
     model_config = ConfigDict(arbitrary_types_allowed=True)
@@ -218,6 +220,7 @@ class BuildDeepAgentResponse(BasePydanticModel):
     agent: CompiledStateGraph[Any, Any]
     rubric: str | None = None
     available_tools: str
+    browser_pool: BrowserSessionPool | None = None
 
 
 async def _build_deep_agent(
@@ -228,15 +231,15 @@ async def _build_deep_agent(
     skills: list[str],
 ) -> BuildDeepAgentResponse:
     """Build the capability toolset, the middleware stack and the deep agent."""
-    capability_toolset, tools = await build_agent_tools(config, checkpointer, model)
-    middleware_container = build_agent_middlewares(config, capability_toolset, backend)
+    built_tools = await build_agent_tools(config, checkpointer, model, backend)
+    middleware_container = build_agent_middlewares(config, built_tools.toolset, backend)
     memory_permissions = build_memory_permissions(config.supervisor.memory)
     agent = create_deep_agent(
         model=model,
         system_prompt=config.supervisor.system_prompt,
-        tools=tools,
+        tools=built_tools.tools,
         middleware=middleware_container.middleware_list,
-        subagents=build_subagents(config, config.supervisor.subagents, capability_toolset, model, middleware_container)
+        subagents=build_subagents(config, config.supervisor.subagents, built_tools.toolset, model, middleware_container)
         or None,
         context_schema=AgentRuntimeContext,
         checkpointer=checkpointer,
@@ -248,6 +251,7 @@ async def _build_deep_agent(
         agent=agent,
         rubric=middleware_container.rubric,
         available_tools=render_available_tools(agent_bound_tools(agent)),
+        browser_pool=built_tools.browser_pool,
     )
 
 
@@ -306,6 +310,9 @@ async def create_agent(  # pylint: disable=too-many-locals
         async_releasable_resources.extend(backend_resources)
         skills = materialize_skill_bundles(backend, config.supervisor.skill_bundles)
         built_agent = await _build_deep_agent(config, model, checkpointer_wrapper.checkpointer, backend, skills)
+        if built_agent.browser_pool is not None:
+            # The browser pool holds the agent's browser processes; release it with the rest.
+            async_releasable_resources.append(built_agent.browser_pool)
         write_debug_dumps(config.debug, built_agent.agent)
         background_processes = build_background_processes(config, memory_store, checkpointer_wrapper.checkpointer)
     except BaseException:

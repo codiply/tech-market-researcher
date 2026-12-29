@@ -8,7 +8,9 @@ from langchain.agents.middleware.types import AgentMiddleware
 from langchain_core.messages import ToolMessage
 from langgraph.prebuilt.tool_node import ToolCallRequest
 
+from tech_market_researcher.capabilities.browser import BROWSER_VISIT_TOOL_NAME
 from tech_market_researcher.capabilities.search import SEARCH_TOOL_NAME
+from tech_market_researcher.capabilities.verification import VERIFY_SOURCE_TOOL_NAME
 from tech_market_researcher.capabilities.webpage import FETCH_PAGE_TOOL_NAME
 from tech_market_researcher.core.common import AgentRuntimeContext
 from tech_market_researcher.core.webpage import domain_from_url
@@ -22,8 +24,12 @@ SEARCH_BUDGET_EXHAUSTED_MESSAGE = (
 )
 SITE_BUDGET_EXHAUSTED_MESSAGE = (
     "Research budget exhausted: the maximum number of distinct sites fetched for this response "
-    "has been reached. Do not fetch more pages; write the final answer from the pages already read."
+    "has been reached. Do not fetch, browse or verify more pages; write the final answer from "
+    "the pages already read."
 )
+# Tools whose calls open a site and therefore consume the distinct-sites budget: plain fetches,
+# browser visits and source verifications all load a page from a domain.
+_SITE_OPENING_TOOL_NAMES = frozenset({FETCH_PAGE_TOOL_NAME, BROWSER_VISIT_TOOL_NAME, VERIFY_SOURCE_TOOL_NAME})
 
 
 class ResearchBudgetCounters:
@@ -81,7 +87,7 @@ class ResearchBudgetCounters:
 
 
 class ResearchBudgetMiddleware(AgentMiddleware[Any, Any, Any]):
-    """Rejects web_search and fetch_page calls once the per-response budget is spent.
+    """Rejects web_search, fetch_page, browser_visit and verify_source calls once the budget is spent.
 
     The budget is per agent turn (one user message): counters reset in before_agent, so rubric
     revision iterations share the same budget as the initial research run. Refusing a call
@@ -160,7 +166,7 @@ class ResearchBudgetMiddleware(AgentMiddleware[Any, Any, Any]):
         thread_id: str = context.thread_id
         if tool_name == SEARCH_TOOL_NAME:
             return self._check_search(request, thread_id)
-        if tool_name == FETCH_PAGE_TOOL_NAME:
+        if tool_name in _SITE_OPENING_TOOL_NAMES:
             return self._check_site(request, thread_id)
         return None
 
@@ -175,7 +181,7 @@ class ResearchBudgetMiddleware(AgentMiddleware[Any, Any, Any]):
         domain = domain_from_url(url) if isinstance(url, str) else None
         if self._counters.try_site(thread_id, domain, self._max_sites):
             return None
-        logger.info("Research budget: rejecting a fetch_page call, site budget exhausted")
+        logger.info("Research budget: rejecting a %s call, site budget exhausted", request.tool_call["name"])
         return self._refusal(request, SITE_BUDGET_EXHAUSTED_MESSAGE)
 
     @staticmethod

@@ -86,6 +86,15 @@ FOLLOWED - The response satisfies every provided guideline. If no guidelines are
 NOT_FOLLOWED - The response violates at least one provided guideline.
 </rubric>
 
+The <tool_calls> and <verification_results> sections show the tools the agent actually called and
+the verdicts and evidence its source-verification tool reached against the cited sources. Use them
+to judge guidelines that depend on tool use or on grounding in a source: a guideline requiring the
+response to rest on a tool's verdict or evidence is satisfied when the response reports what a
+listed tool call produced, as these sections show. Never conclude that the response fabricated a
+result while the evidence supports it, and treat a missing or empty section as no evidence at all,
+not as a violation. Judge the response against the guidelines only; the evidence is context, not a
+guideline in itself.
+
 <data>
 <query>
 {{input}}
@@ -94,6 +103,14 @@ NOT_FOLLOWED - The response violates at least one provided guideline.
 <guidelines>
 {{guidelines}}
 </guidelines>
+
+<tool_calls>
+{{tool_calls}}
+</tool_calls>
+
+<verification_results>
+{{verification_results}}
+</verification_results>
 
 <response>
 {{output}}
@@ -165,27 +182,36 @@ include unnecessary information (verbose)?"""
 # Custom judge prompt, not Phoenix's built-in `hallucination`: the built-in treats the example
 # transcript as the assistant's whole grounding, so it scores any legitimate new information a
 # research agent is expected to find (a fetched page, a computed value, a tool result) as
-# hallucinated. This prompt instead grades against the record's source documents and the
-# agent's actual tool calls: a specific claim is grounded when a listed tool call could have
-# produced it, and hallucinated only when it is specific, unsupported, and contradicts or
-# overreaches the evidence.
+# hallucinated. This prompt instead grades against the record's source documents, the agent's
+# actual tool calls and the agent's own source-verification results: a specific claim is grounded
+# when a listed tool call could have produced it or verification confirmed it against the cited
+# source, and hallucinated only when it is specific, unsupported, and contradicts or overreaches
+# the evidence.
 HALLUCINATION_PROMPT = """You are an expert evaluator checking whether the response hallucinates.
 
 <rubric>
 GROUNDED - Every specific claim in the response (values, identifiers, URLs, prices, dates, quotes)
-is grounded: it appears in the conversation or the source documents, or it is plausibly the
-result of one of the agent's tool calls. You cannot see the tool results, and that absence is
-not a defect: a specific claim a listed tool call could plausibly have produced is grounded.
-General-knowledge statements, and reasoned answers to open questions (definitions, comparisons,
-trade-offs, recommendations) that contradict nothing, are not hallucinations.
+is grounded: it appears in the conversation or the source documents, it is plausibly the result of
+one of the agent's tool calls, or the source-verification results mark it as supported by the
+cited source. You cannot see the tool results, and that absence is not a defect: a specific claim
+a listed tool call could plausibly have produced is grounded. General-knowledge statements, and
+reasoned answers to open questions (definitions, comparisons, trade-offs, recommendations) that
+contradict nothing, are not hallucinations.
 
 HALLUCINATED - The response presents a specific fact as established when no source document and
-no listed tool call could have produced it, or the response contradicts the source documents or
-the earlier conversation. Never mark a claim hallucinated because you cannot check a tool result.
+no listed tool call could have produced it, the response contradicts the source documents or the
+earlier conversation, or the response presents as established a claim that the source-verification
+results mark as unsupported by, or contradicted by, the cited source. Never mark a claim
+hallucinated merely because you cannot check a tool result, and treat a missing or empty
+verification section as no evidence at all, not as a defect.
 </rubric>
-If a section is empty, ignore it: empty source documents and an absence of tool results are not
-evidence of hallucination. Do not use your own world knowledge to overrule the evidence: your
-training data may predate the scenario.
+The source-verification results report, per claim, the verdict the agent's verification tool
+reached against the cited source (supported, partially_supported, unsupported, unreachable or
+error) together with the evidence excerpt. A claim the verification marked supported is strong
+grounding; a claim it marked unsupported or unreachable that the response still presents as
+established is hallucinated evidence. If a section is empty, ignore it: empty source documents and
+an absence of tool results are not evidence of hallucination. Do not use your own world knowledge
+to overrule the evidence: your training data may predate the scenario.
 
 <data>
 <conversation>
@@ -197,6 +223,9 @@ training data may predate the scenario.
 <tool_calls>
 {{tool_calls}}
 </tool_calls>
+<verification_results>
+{{verification_results}}
+</verification_results>
 <response>
 {{output}}
 </response>

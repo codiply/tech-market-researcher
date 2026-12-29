@@ -42,6 +42,15 @@ The stack exposes:
 
 The Chroma Admin UI is stateless: its setup page (shown until you save settings, kept in your browser's localStorage) asks for the Chroma connection — use connection string `http://chroma:8000` (queries run server-side in the UI container, so it must be the container name, not `http://localhost:8386`), tenant `default_tenant`, database `default_database`, and no auth.
 
+The agent's browser capability (reading JS-heavy pages, driving logins, and capturing screenshots as multimodal evidence in reports) runs headless Chromium on the machine the agent runs on, through Playwright. Install its browser binary once per clone:
+
+```bash
+uv run playwright install chromium        # the browser binary
+uv run playwright install-deps chromium   # the system libraries it needs (asks for sudo)
+```
+
+When the binary or its libraries are missing, the agent fails at startup (the browser is launched during the build). See [design.md](documentation/design.md) for how the capability works.
+
 ## Run the agent
 
 ```bash
