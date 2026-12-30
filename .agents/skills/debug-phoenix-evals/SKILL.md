@@ -18,8 +18,8 @@ All access is through the Phoenix client / REST API only. Do not connect to or q
      - Make sure the docker compose stack is up: `./stack.sh ps`; if not, `./stack.sh up -d`.
      - Confirm the evaluation dataset has been bootstrapped (fresh stacks run the bootstrap automatically; re-run with `./stack.sh bootstrap` if a dataset is missing or you have edited dataset files — see step 5).
      - Run the evaluation from the repo root: `uv run evals --platform phoenix`. Honor flags the user gave, e.g. `--evals-config-name`, `--agent-config-name`, `--example-filter`, `--evaluator-filter`; otherwise use the defaults. This blocks until the experiment finishes; the experiment is named `evals-<timestamp>-<run_id>` and is attached to the dataset named in the evaluation config (`config/evaluations/phoenix/<name>.yaml`).
-     - Always save the evaluation's output to a log file, so you can go back to it without re-running: `mkdir -p .debug/evals/phoenix && uv run evals --platform phoenix 2>&1 | tee .debug/evals/phoenix/eval-$(date +%Y%m%d-%H%M%S).log`. Evaluation runs are expensive (agent runs plus judge calls). Don't pipe the `tee`'d stream to `head`/`less`: closing the pipe sends SIGPIPE and can truncate the log file mid-write, so page through the saved log separately.
-     - Note the experiment name or id the evaluation prints, so the experiment can be fetched later by id instead of relying on "most recent".
+     - Always save the evaluation's output to a log file, so you can go back to it without re-running: `mkdir -p .debug/evals/phoenix && uv run evals --platform phoenix 2>&1 | tee .debug/evals/phoenix/eval-$(date +%Y%m%d-%H%M%S).log`. Evaluation runs are expensive (agent runs plus judge calls). Don't pipe the `tee`'d stream to `head`/`less`: closing the pipe sends SIGPIPE and can truncate the log file mid-write, so page through the saved log separately. For a long run you may background it instead (`nohup uv run evals --platform phoenix > <log> 2>&1 &`); its progress lines are carriage-return-separated, so read them with `tr '\r' '\n' < <log> | tail`.
+     - Note the experiment name or id the evaluation prints (the `🔗 View this experiment:` line carries the base64 id), so the experiment can be fetched later by id instead of relying on "most recent". The experiment name's timestamp is a few seconds after the log filename's (the experiment is created when the run starts, not when the command is invoked) — never resolve an experiment by its log filename.
 2. Fetch the experiment data (from the repo root):
 
    ```bash
@@ -49,6 +49,8 @@ Suggest the targeted mode when the context makes it obviously useful: if the use
 ## Reading the output
 
 - Dataset examples are printed with their id in brackets (what `--example-filter` matches) and their shape (`conversation`, `single-turn`, or `goal-based`). Goal-based examples are simulated conversations judged by the session-level evaluators only.
+- A built-in judge evaluator's prompt lives in the installed Phoenix package under `phoenix/evals/__generated__/classification_evaluator_configs/` (generated config objects, not a `.py` module) — inspect its prompt template before attributing a verdict to a prompt rule.
+- A verdict whose explanation is empty, a placeholder (`n/a`, `...`), or meta-commentary about the rubric instead of a judgment is a degenerate judge output: the label can be wrong (e.g. `refusal: refused :: n/a` on a complete report), so attribute it to judge-model reliability, not to the agent or the evaluator wiring.
 
 ## Rules
 
