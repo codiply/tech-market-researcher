@@ -4,10 +4,13 @@ per-record scorer matrix, so an agent can identify issues with the evaluation
 dataset or the scorers (configuration or implementation).
 
 Usage:
-    fetch_evals_run.py [--full] [run_id_or_name]
+    fetch_evals_run.py [--full] [--all-rationales] [run_id_or_name]
 
 ``--full`` prints responses, rationales and record fields in full instead of
 truncated, for verdicts that hinge on the complete text.
+
+By default only failing ``no`` and ``unknown`` verdicts print a rationale;
+``--all-rationales`` also prints them for passing ``yes`` verdicts.
 
 With no argument, the most recent run (finished or failed) whose name starts
 with the evaluation run prefix (``evals-``) is fetched; a run still in progress
@@ -37,6 +40,8 @@ RATIONALE_MAX = 300
 RESPONSE_MAX = 500
 # ``--full`` turns this off so every printed field shows its complete text.
 TRUNCATE = True
+# ``--all-rationales`` turns this on so passing ``yes`` verdicts print a rationale too.
+ALL_RATIONALES = False
 
 
 def clip(text: str, limit: int) -> str:
@@ -177,7 +182,7 @@ def print_assessments(trace, summary: dict[str, dict[str, int]], errors: dict[st
             line += f" :: {clip(error, 160)}"
             errors.setdefault(name, {}).setdefault(clip(error, 200), 0)
             errors[name][clip(error, 200)] += 1
-        elif value == "no" and assessment.rationale:
+        elif (value in ("no", "unknown") or ALL_RATIONALES) and assessment.rationale:
             line += f" :: {clip(assessment.rationale, RATIONALE_MAX)}"
         print(line)
 
@@ -222,15 +227,25 @@ def _parse_args() -> argparse.Namespace:
         action="store_true",
         help="print responses, rationales and record fields in full instead of truncated",
     )
+    parser.add_argument(
+        "--all-rationales",
+        action="store_true",
+        help=(
+            "also print rationales for passing 'yes' verdicts; by default only failing "
+            "'no' and 'unknown' verdicts show one"
+        ),
+    )
     return parser.parse_args()
 
 
 def main() -> None:
     """Fetch and print the evaluation run's data, then exit."""
-    global TRUNCATE  # pylint: disable=global-statement
+    global TRUNCATE, ALL_RATIONALES  # pylint: disable=global-statement
     parsed_args = _parse_args()
     if parsed_args.full:
         TRUNCATE = False
+    if parsed_args.all_rationales:
+        ALL_RATIONALES = True
     mlflow_client = make_client()
     run = find_run(mlflow_client, parsed_args.run_id_or_name)
     run_id = run.info.run_id
