@@ -32,6 +32,8 @@ Inspect an MLflow evaluation run and find issues with the **evaluation dataset**
 4. Report your findings to the user: a list of issues, each with evidence from the output (record indices, error messages, metric values) and which part of the evaluation it affects (dataset or scorers). If nothing is wrong, say so, noting anything suspicious you could not conclusively attribute.
 5. Fix the issues that are in scope (see Rules), then re-run to confirm. Code and config fixes take effect on the next `uv run evals`. A dataset record edit does **not**: the eval reads the dataset registered in MLflow, not the repo files, so after editing a dataset file run `./stack.sh bootstrap` to re-sync it before re-running — otherwise the re-run silently uses the stale registered copy and the fix looks like it did nothing.
 
+6. Reflect on the run and propose improvements to this skill based on what happened during it (see Skill improvement).
+
 ## Targeted runs
 
 A full run over all records and scorers is not always needed. When the scope is clear, restrict the run instead, so it finishes faster and the output stays focused:
@@ -59,3 +61,15 @@ Suggest the targeted mode when the context makes it obviously useful: if the use
 - If the user did not provide a run id and does not object to running a fresh evaluation, just run one — do not ask.
 - Evaluation runs are expensive. Never re-run one just to re-read its output: the eval command's output and the fetch script's output are saved under `.debug/evals/mlflow/` (gitignored); consult the saved logs. But saved logs are a cache for re-reading output, not a registry of runs: they only cover runs made through this workflow, and the user may have run evaluations since (with different configs). Never identify "the latest run" from saved log timestamps — resolve the run from the server first (the fetch script's no-argument default does this). If a run's output was lost, fetch the run again (the fetch script is cheap and read-only) — re-running the evaluation is the last resort.
 - The script is read-only; it never mutates MLflow state.
+
+## Skill improvement
+
+At the end of every run, whether or not issues were found, reflect on how the run went and propose improvements to this skill based on what actually happened.
+
+- Propose a change when the run surfaced friction: a command or flag that failed or behaved unexpectedly, fetch output that misled you or lacked information you needed, a step ambiguous enough that you had to guess, a rule that contradicted what you observed, a workaround you had to invent, or a dead end that cost effort.
+- Ground each proposal in the run: cite the evidence (the command that failed, the output that misled, the ambiguity you hit) and state the concrete change — exact wording for this file, or a change to `scripts/fetch_evals_run.py` when the friction is in the script.
+- Present the proposed edits to the user and apply them only after approval; never edit this skill or its script silently.
+- Propose only what the run actually showed: no speculative or stylistic rewrites, and no changes to the skill's scope or rules unless the run proved one wrong or incomplete.
+- If the run went smoothly and there was no friction, say nothing — silence is the signal that the skill needs no change.
+- Check whether the improvement also applies to the sister skill (`.agents/skills/debug-phoenix-evals/`) and propose porting it there, so the two skills do not silently diverge.
+- When applying an approved change, keep the skill terse: it is loaded into agent context, so prefer tightening or replacing existing text over adding new prose.
