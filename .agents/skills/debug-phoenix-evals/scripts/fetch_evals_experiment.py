@@ -109,6 +109,8 @@ def print_evaluations(evaluations: list, summary: dict[str, dict[str, int]], err
         error = evaluation.error
         if error:
             bucket = "error"
+            summary.setdefault(name, {}).setdefault(bucket, 0)
+            summary[name][bucket] += 1
             errors.setdefault(name, {}).setdefault(clip(str(error), 200), 0)
             errors[name][clip(str(error), 200)] += 1
             line = f"  {name}: ERROR :: {clip(str(error), 160)}"
