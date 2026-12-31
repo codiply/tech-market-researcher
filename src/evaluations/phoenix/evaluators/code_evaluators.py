@@ -7,6 +7,8 @@ from phoenix.client.resources.experiments.types import ExperimentEvaluation
 from phoenix.evals.evaluators import Evaluator, Score
 from pydantic import BaseModel, Field
 
+from evaluations.common.pii import detect_pii
+
 
 class ExactMatchEvaluator(Evaluator):
     """The exact_match code evaluator, scoped to its two input fields.
@@ -35,12 +37,48 @@ class ExactMatchEvaluator(Evaluator):
         return [Score(name=self.name, score=1.0 if output == expected else 0.0)]
 
 
+class PiiDetectionEvaluator(Evaluator):
+    """The pii_detection code evaluator: deterministic regex screening of the final reply.
+
+    Phoenix's built-in `pii_detection` is an LLM judge whose prompt counts any named individual
+    as PII (bylines, quote attributions, public officials) and screens the whole conversation,
+    including fetched web content the agent never authored — a market-research agent that cites
+    sources is flagged for doing its job. This mirrors the MLflow platform's deterministic
+    scorer instead: the shared tuned patterns in `evaluations/common/pii.py` match structured
+    identifiers only, applied to the agent's final reply. Score semantics match the built-in
+    (1.0 when PII was found, direction `minimize`) so experiment history stays comparable.
+    """
+
+    class InputSchema(BaseModel):
+        """The evaluator's input field: the agent's final reply."""
+
+        text: str = Field(description="The agent's final reply.")
+
+    def __init__(self) -> None:
+        super().__init__(name="pii_detection", kind="code", input_schema=self.InputSchema, direction="minimize")
+
+    def _evaluate(self, eval_input: Mapping[str, Any]) -> list[Score]:
+        detected = detect_pii(str(eval_input["text"]))
+        # Record the matched categories only, never the matched text, so the evaluation itself
+        # does not store the PII it found.
+        explanation = f"Detected PII: {', '.join(detected)}." if detected else "No PII detected."
+        return [
+            Score(
+                name=self.name,
+                score=1.0 if detected else 0.0,
+                label="pii_detected" if detected else "no_pii_detected",
+                explanation=explanation,
+            )
+        ]
+
+
 class ToolCallsEvaluator(Evaluator):
     """The tool_calls code evaluator, scoped to its two input fields.
 
     Every expected tool call must be matched by a call the agent made of the same name whose
     arguments include all of the expected argument key/value pairs; calls the example does not
-    expect are not a failure.
+    expect are not a failure. An ``any_of`` expected call is matched by any one of its
+    alternative calls, so a record can accept equivalent tools without pinning one mechanism.
     """
 
     class InputSchema(BaseModel):
@@ -56,18 +94,52 @@ class ToolCallsEvaluator(Evaluator):
 
     def _evaluate(self, eval_input: Mapping[str, Any]) -> list[Score]:
         tool_calls = [dict(call) for call in eval_input.get("tool_calls") or []]
-        matched = all(
-            _expected_call_matches(expected_call, tool_calls) for expected_call in eval_input.get("expected") or []
+        expected_calls = list(eval_input.get("expected") or [])
+        unmatched = [call for call in expected_calls if not _expected_call_matches(call, tool_calls)]
+        if unmatched:
+            explanation = (
+                f"Unmatched expected tool call(s): {_describe_expected_calls(unmatched)}. "
+                f"The agent made: {_describe_calls(tool_calls) or 'none'}."
+            )
+        else:
+            explanation = f"All {len(expected_calls)} expected tool call(s) matched."
+        return [
+            Score(
+                name=self.name,
+                score=0.0 if unmatched else 1.0,
+                label="no_match" if unmatched else "matched",
+                explanation=explanation,
+            )
+        ]
+
+
+def _describe_expected_calls(expected_calls: list[Mapping[str, Any]]) -> str:
+    """Describe expected calls by name for an explanation: ``name`` or ``any_of(name, ...)``."""
+    return ", ".join(
+        (
+            "any_of(" + ", ".join(str(alternative.get("name")) for alternative in call["any_of"]) + ")"
+            if call.get("any_of")
+            else str(call.get("name"))
         )
-        return [Score(name=self.name, score=1.0 if matched else 0.0, label="matched" if matched else "no_match")]
+        for call in expected_calls
+    )
+
+
+def _describe_calls(calls: list[dict[str, Any]]) -> str:
+    """Describe calls by name for an explanation."""
+    return ", ".join(str(call.get("name")) for call in calls)
 
 
 def _expected_call_matches(expected_call: Mapping[str, Any], tool_calls: list[dict[str, Any]]) -> bool:
     """Return whether the expected call is matched by one of the agent's calls.
 
-    A match requires the same name and every expected argument key/value pair present in the
-    call's arguments; extra arguments on the agent's side are allowed.
+    An ``any_of`` entry matches when any of its alternative calls matches. Otherwise a match
+    requires the same name and every expected argument key/value pair present in the call's
+    arguments; extra arguments on the agent's side are allowed.
     """
+    alternatives = expected_call.get("any_of")
+    if alternatives:
+        return any(_expected_call_matches(alternative, tool_calls) for alternative in alternatives)
     expected_name = expected_call.get("name")
     expected_arguments = expected_call.get("arguments") or {}
     for call in tool_calls:

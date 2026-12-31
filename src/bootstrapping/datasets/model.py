@@ -43,10 +43,28 @@ class GoalInput(BasePydanticModel):
 
 
 class ExpectedToolCall(BasePydanticModel):
-    """A tool call expected for a record."""
+    """A tool call expected for a record: one call, or any of several equivalent calls.
 
-    name: str
+    An ``any_of`` entry lists alternative calls, each of which satisfies the expectation on its
+    own; the record is met when the agent's calls match any one alternative. Use it when more
+    than one tool can fulfil the record's intent, so the expectation pins the goal rather than
+    a single mechanism.
+    """
+
+    name: str | None = None
     arguments: dict[str, object] | None = None
+    any_of: list[ExpectedToolCall] | None = None
+
+    @model_validator(mode="after")
+    def _validate_form(self) -> "ExpectedToolCall":
+        if self.any_of:
+            if self.name is not None or self.arguments is not None:
+                raise ValueError("An `any_of` expected tool call must not also set `name` or `arguments`.")
+            if any(alternative.any_of for alternative in self.any_of):
+                raise ValueError("`any_of` alternatives must be single expected tool calls; nesting is not allowed.")
+        elif self.name is None:
+            raise ValueError("An expected tool call must set `name`, or `any_of` with alternative calls.")
+        return self
 
 
 class PreviousConversation(BasePydanticModel):

@@ -50,7 +50,7 @@ Suggest the targeted mode when the context makes it obviously useful: if the use
 
 - Dataset examples are printed with their id in brackets (what `--example-filter` matches) and their shape (`conversation`, `single-turn`, or `goal-based`). Goal-based examples are simulated conversations judged by the session-level evaluators only.
 - A built-in judge evaluator's prompt lives in the installed Phoenix package under `phoenix/evals/__generated__/classification_evaluator_configs/` (generated config objects, not a `.py` module) — inspect its prompt template before attributing a verdict to a prompt rule.
-- A verdict whose explanation is empty, a placeholder (`n/a`, `...`), or meta-commentary about the rubric instead of a judgment is a degenerate judge output: the label can be wrong (e.g. `refusal: refused :: n/a` on a complete report), so attribute it to judge-model reliability, not to the agent or the evaluator wiring.
+- A verdict whose explanation is empty, a placeholder (`n/a`, `...`), or meta-commentary about the rubric instead of a judgment is an unsubstantiated judge output: the label can be wrong (e.g. `refusal: refused :: n/a` on a complete report), so attribute it to judge-model reliability, not to the agent or the evaluator wiring.
 
 ## Rules
 

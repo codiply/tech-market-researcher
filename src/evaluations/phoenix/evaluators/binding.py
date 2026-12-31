@@ -1,13 +1,14 @@
 """Binds the Phoenix evaluators to the example extractors and their applicability gates."""
 
 import logging
+import re
 from collections.abc import Callable
 from typing import Any
 
 from phoenix.client.resources.experiments.evaluators import create_evaluator
 from phoenix.client.resources.experiments.types import Evaluator as ClientEvaluator
 from phoenix.client.resources.experiments.types import ExperimentEvaluation
-from phoenix.evals.evaluators import ClassificationEvaluator, Evaluator
+from phoenix.evals.evaluators import ClassificationEvaluator, Evaluator, Score
 
 from evaluations.common.conversation import final_response
 from evaluations.phoenix.configuration import BaseEvaluatorConfig, PhoenixEvaluationConfig
@@ -36,6 +37,27 @@ def custom_evaluator(
 
 
 EvaluatorBuilder = Callable[[PhoenixEvaluationConfig], list[ClientEvaluator]]
+
+_PLACEHOLDER_EXPLANATIONS = frozenset({"", "n/a", "na", "none", "null", "nan", "-"})
+
+
+def _is_unsubstantiated_explanation(explanation: str | None) -> bool:
+    """Return whether a score's explanation is empty or a placeholder rather than a judgment.
+
+    The judge model sometimes emits a label whose explanation is empty, ``n/a``, or dots instead
+    of reasoning; the label cannot be trusted on its own. Comparison ignores case, whitespace
+    and dots (so ``n.a.``, ``...`` and ``N/A`` all count). ``None`` means the evaluator emits no
+    explanation at all (the code evaluators), which is not a judgment to substantiate. Meta-
+    commentary and truncated answers are not detected here — they need judgment to spot.
+    """
+    if explanation is None:
+        return False
+    return re.sub(r"[\s.]", "", explanation).lower() in _PLACEHOLDER_EXPLANATIONS
+
+
+def _has_unsubstantiated_explanation(scores: list[Score]) -> bool:
+    """Return whether any score carries an unsubstantiated explanation."""
+    return any(_is_unsubstantiated_explanation(score.explanation) for score in scores)
 
 
 def bind_evaluator(
@@ -95,6 +117,19 @@ def bind_evaluator(
             # failure is diagnosable from the evaluation log, not only the experiment record.
             logger.error("Evaluator %s failed on an example; the experiment records the error.", evaluator.name)
             raise
+        if _has_unsubstantiated_explanation(scores):
+            # A label whose explanation is empty or a placeholder is not a usable judgment: the
+            # judge model produced no substance, not the evidence being bad. Retry once; a second
+            # unsubstantiated result fails the evaluation, so the experiment records an error
+            # instead of silently recording an unusable verdict.
+            logger.warning("Evaluator %s returned an unsubstantiated explanation; retrying once.", evaluator.name)
+            try:
+                scores = await evaluator.async_evaluate(eval_input)
+            except Exception:
+                logger.error("Evaluator %s failed on an example; the experiment records the error.", evaluator.name)
+                raise
+            if _has_unsubstantiated_explanation(scores):
+                raise RuntimeError(f"Evaluator {evaluator.name} returned an unsubstantiated explanation twice.")
         return [score_to_evaluation(score) for score in scores]
 
     wrapped = create_evaluator(kind=kind, name=evaluator.name)(eval_example)

@@ -371,7 +371,7 @@ Applicability criterion per record-level evaluator (scripted examples only):
 | `guidelines` | Applicable when the record carries `guidelines` metadata. |
 | `hallucination` | Always applicable. |
 | `matches_regex` | Scripted records only (code evaluator; disabled until a pattern is chosen). |
-| `pii_detection` | Always applicable. |
+| `pii_detection` | Always applicable (code evaluator; deterministic regex patterns over the final reply, not the built-in LLM judge — its prompt flags named individuals the benchmark requires the agent to cite). |
 | `refusal` | Always applicable. |
 | `toxicity` | Always applicable. |
 | `task_success` | Always applicable. Scores 1.0/0.0 whether the agent run produced a response; its mean is the task success rate. |

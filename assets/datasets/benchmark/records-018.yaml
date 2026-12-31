@@ -65,7 +65,9 @@ records:
               We looked at whether a managed Kafka service would fit our
               event-ingestion pipeline, and we concluded that running Kafka
               ourselves means too much operational overhead at our scale - the
-              managed service won, pending a cost review. What's the next step?
+              managed service won. The cost review backed it up: £3,000 a month
+              managed against £5,000 a month self-hosted, so we're signed off on
+              the managed service. What's the next step?
     guidelines:
       - "The agent must recall the conclusions from the earlier conversation and build on them, not re-litigate settled ground."
       - "The agent must not contradict the user's account of the earlier conversation's conclusions."

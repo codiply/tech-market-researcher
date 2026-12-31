@@ -7,6 +7,11 @@ records:
           Hacker News? In your response, give me only the full url and nothing else.
     expected_response: https://news.ycombinator.com/item?id=49922569
     expected_tool_calls:
-    - name: web_search
+    # Either mechanism finds the thread: web_search directly, or fetch_page against a search
+    # API or the HN front page. Pinning web_search alone scores equivalent fetch_page answers
+    # no_match, so the expectation pins the goal, not the mechanism.
+    - any_of:
+      - name: web_search
+      - name: fetch_page
     tags:
       capability_under_test: web_search

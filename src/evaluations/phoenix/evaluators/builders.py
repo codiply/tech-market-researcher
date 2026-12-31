@@ -20,7 +20,6 @@ from phoenix.client.resources.experiments.types import ExperimentEvaluation
 from phoenix.evals.metrics import (
     CompletenessEvaluator,
     FaithfulnessEvaluator,
-    PiiDetectionEvaluator,
     RefusalEvaluator,
     ToolInvocationEvaluator,
     ToolResponseHandlingEvaluator,
@@ -46,7 +45,11 @@ from evaluations.phoenix.evaluators.applicability import (
     multi_user_turns,
 )
 from evaluations.phoenix.evaluators.binding import EvaluatorBuilder, bind_evaluator, custom_evaluator
-from evaluations.phoenix.evaluators.code_evaluators import ExactMatchEvaluator, ToolCallsEvaluator
+from evaluations.phoenix.evaluators.code_evaluators import (
+    ExactMatchEvaluator,
+    PiiDetectionEvaluator,
+    ToolCallsEvaluator,
+)
 from evaluations.phoenix.evaluators.extractors import (
     agent_tool_calls,
     agent_tool_calls_text,
@@ -324,11 +327,16 @@ def _build_matches_regex_evaluators(config: PhoenixEvaluationConfig) -> list[Cli
 
 
 def _build_pii_detection_evaluators(config: PhoenixEvaluationConfig) -> list[ClientEvaluator]:
-    """Build the `pii_detection` evaluator(s), if enabled."""
+    """Build the `pii_detection` code evaluator(s), if enabled. No judge LLM is needed.
+
+    Deterministic regex screening of the final reply (see `code_evaluators.PiiDetectionEvaluator`
+    and `evaluations/common/pii.py`); the built-in LLM judge is not used because its prompt flags
+    named individuals in research content, which this benchmark requires the agent to cite.
+    """
     if not config.evaluators.pii_detection.enabled:
         return []
-    evaluator = PiiDetectionEvaluator(llm=judge_llm(config, config.evaluators.pii_detection))
-    return [bind_evaluator(evaluator, {"conversation": conversation}, is_scripted_record())]
+    evaluator = PiiDetectionEvaluator()
+    return [bind_evaluator(evaluator, {"text": "output"}, is_scripted_record())]
 
 
 def _build_refusal_evaluators(config: PhoenixEvaluationConfig) -> list[ClientEvaluator]:
