@@ -23,9 +23,8 @@ records:
         content: >-
           Good. Without fetching the page again, tell me from the index what the Deep Agents
           SDK quickstart shows: which package is imported, and which function creates the agent?
-    guidelines:
-    - The answer to the second turn must be obtained by querying the web page index, not by
-      fetching the web page again or by relying on prior knowledge.
+    # No guideline for "the answer must come from the index": a process property the
+    # transcript-only scorer cannot verify; enforced via expected_tool_calls instead.
     expected_tool_calls:
     - name: webpage_index_upsert
       arguments:

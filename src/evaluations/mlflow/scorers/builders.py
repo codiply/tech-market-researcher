@@ -154,6 +154,12 @@ def _collapse_member_value(result: Any) -> Any:
             str(feedback.value)
             for feedback in result
             if isinstance(feedback, Feedback) and feedback.error is None and feedback.value not in (None, "")
+            # Skip the span-level aggregate that MLflow's retrieval judges append alongside the
+            # per-chunk verdicts (e.g. RetrievalRelevance reports the mean relevance under
+            # "<name>/precision"). It is a summary statistic, not a votable per-chunk verdict, and
+            # its float value would otherwise win ties lexicographically ("1.0" < "no" < "yes"),
+            # collapsing the member to a meaningless numeric string.
+            and not (feedback.name or "").endswith("/precision")
         ]
         if not values:
             return None

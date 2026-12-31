@@ -94,6 +94,8 @@ The platform is selected with `--platform`: `mlflow` (default) stores the result
 
 Requires the docker compose stack to be running and the dataset to have been bootstrapped. After each run, the evals code deletes the vector-store collections the agent created during the run, so the evals database stays clean between runs.
 
+The evals score against the copy of the dataset registered in MLflow, not the YAML files under `assets/datasets/` directly. After editing a record's YAML, re-run `./stack.sh bootstrap` to re-sync the registered dataset; until then the evals silently use the stale registered copy and the edit has no effect.
+
 Flags:
 
 - `--agent-config-name` — name of the agent config to load, its file `<name>.yaml` will be read (default `dev`)
